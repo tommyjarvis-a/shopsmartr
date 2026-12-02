@@ -1728,6 +1728,7 @@ function bindShopAt() {
  * and recipes. Needs the prices unlocked. Returns true when the switch happened. Undo restores everything.
  */
 async function switchToStore(key) {
+  UI.setStatus(el('list-status'), '');
   if (switching || !key || key === shop.store) return false;
   if (!feed) { blockedSwitch(); return false; }
   switching = true;
@@ -1783,6 +1784,7 @@ async function initPrices() {
       // v0.3.0: the passphrase is now cached, so the store this device last used (if it isn't the primary file) opens too.
       const want = SW.startKey(feedSet, loadShopStore());
       if (want && want !== feedSet.primaryKey) res = (await openStartStore().catch(() => null)) ?? res;
+      UI.setStatus(el('list-status'), '');   // clears a stale "Unlock prices to switch"
       showShop(res);
       perf.usable = performance.now() - t0;
       rxApi?.retryCache();   // same household passphrase: the recipes open too
@@ -1802,6 +1804,7 @@ async function initPrices() {
   feedSet = await Prices.loadFeedSet();
   priceEnv = feedSet?.env ?? null;
   feedAvailable = Boolean(priceEnv);
+  renderShopAt();   // v0.3.0: the manifest is read after the first paint, so show the Shop at chip now
   document.querySelectorAll('[data-needs-feed]').forEach((n) => { n.hidden = !feedAvailable; });
   if (!feedAvailable) { route(); return; }
   decoder = makeDecoder();

@@ -115,6 +115,13 @@ feed nothing is requested, so there is no 404. The publisher (`publish.sh` in `s
 writes the manifest in the same commit as `data/prices.enc`; it may add `dataSchema`, `envelope`,
 `itemCount` and `complete`, which the app ignores.
 
+**Several stores (v0.3.0).** The manifest may also carry `"stores": [{ "key": "wegmans:4", "file": "prices-4.enc", ... }]`.
+`data/prices.enc` is always the primary store (#90); each other store is its own encrypted file
+(`prices-4.enc`, `prices-25.enc`), same passphrase, same envelope. With 2 or more entries the list shows
+a "Shop at" switch that re-prices and re-aisles lines by SKU; without `stores` nothing changes. Only one
+store file is decrypted at a time. Each file's `stores[0].aisleOrder` (aisle name to walk-order position)
+comes from Wegmans' `/api/stores`.
+
 `src/prices.js` matches `decryptJSON` in the private `shopsmartr-data` repo exactly:
 
 - Envelope v1 `{ "v": 1, "kdf": "PBKDF2-SHA256", "iter": 600000, "alg": "AES-GCM-256", "aad": "shopsmartr.prices.enc/v1", "salt", "iv", "ct" }`
