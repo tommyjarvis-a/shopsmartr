@@ -16,7 +16,7 @@ const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 const IDS = ['tomato-parmesan', 'blueberry-lemon', 'blackberry-lavender', 'coconut-lagoon', 'espresso-mango'];
 
 test('version 0.2.5-alpha.1 (or later) in version.js and package.json', () => {
-  assert.match(VERSION, /^0\.2\.(5-alpha\.1|[6-9]-alpha(\.\d+)?)$/);   // v0.2.6: exact version is checked in v026.test.mjs
+  assert.match(VERSION, /^0\.(2\.(5-alpha\.1|[6-9]-alpha(\.\d+)?)|3\.\d+-alpha(\.\d+)?)$/);   // v0.2.6: exact version is checked in v026.test.mjs
   assert.match(read('CHANGELOG.md'), /## \[0\.2\.5-alpha\.1\]/);
   assert.equal(JSON.parse(read('package.json')).version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.2\.5-alpha\]/);

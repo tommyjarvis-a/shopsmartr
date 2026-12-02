@@ -17,7 +17,8 @@ import * as Prices from './prices.js';
 import * as C from './catalog.js';
 import { makeDecoder } from './pricefeed.js';
 import * as UI from './ui.js';
-import { initRecipes } from './rx.js';
+import { initRecipes, RX_STORE_KEY } from './rx.js';
+import * as SW from './storeswitch.js';
 import * as Imp from './importer.js';
 import { watchTabbar } from './layout.js';
 
@@ -328,9 +329,12 @@ function renderListScreen() {
   UI.fillStoreSelects(pickerStores());
   // v0.1.5: one section per store (chain-storeId) in the Stores-tab order, Any store last,
   // each sorted by the device's sort choice. Checking an item never moves it.
-  const sections = L.storeSections(state.items, data.byId, listSort, state.selectedStoreIds);
+  const posOf = feed ? SW.aislePosFn(feed.catalog) : undefined;   // older lines get their store's walk order from the open feed
+  const sections = L.storeSections(state.items, data.byId, listSort, state.selectedStoreIds, posOf ? (it) => it.priced?.pos ?? posOf(it) : undefined);
   const t = L.totals(state.items);
+  renderShopAt();
   UI.renderList(el('list-groups'), sections, {
+    aisleHeads: listSort.by === 'aisle',
     onToggle: (id, checked) => commit(L.toggleItem(state, id, checked)),
     onEdit: (id) => openSheet(id),
     onRemove: removeWithUndo,
@@ -1324,6 +1328,8 @@ const DEBOUNCE_MS = 150;
 let priceEnv = null;
 let feedAvailable = null;   // null = still checking, then true/false
 let feed = null;            // { catalog, index } while unlocked; only the key is cached, never the catalog
+let feedSet = null;         // v0.3.0: { env, stores, primaryKey, base } from the manifest (stores: [] for a single-store feed)
+let switching = false;      // a store switch is loading / running
 let decoder = null;
 const shop = { store: '', dept: '', q: '', offset: 0 };
 const deptMemo = new Map();
@@ -1354,8 +1360,13 @@ function showShop(result) {
   const t0 = performance.now();
   const stores = C.priceStores(feed.catalog);
   shop.store = C.pickStore(feed.catalog, loadShopStore()) ?? '';
-  el('shop-store').replaceChildren(...stores.map((st) => new Option(storeOptionLabel(st), st.key)));
+  // v0.3.0: with several store files the picker lists every store of the manifest; each switch loads that store's file.
+  const offered = SW.offeredStores(feedSet, data.byId);
+  el('shop-store').replaceChildren(...(offered.length
+    ? offered.map((o) => new Option(`${C.storeLabel({ chain: o.key.split(':')[0], storeId: o.key.split(':')[1] })} · ${o.name}`, o.key))
+    : stores.map((st) => new Option(storeOptionLabel(st), st.key))));
   el('shop-store').value = shop.store;
+  renderShopAt();
   const when = Date.parse(feed.catalog.asOf);
   el('shop-asof').textContent = Number.isFinite(when) ? `Prices as of ${new Date(when).toLocaleString()}.` : '';
   renderShop();
@@ -1541,8 +1552,16 @@ function bindShop() {
     const q = L.parseQuick(shop.q);
     try { commit(L.addItem(state, { name: q.name, qty: q.qty, unit: q.unit })); UI.toast(`Added ${q.name} without a price`); } catch (err) { UI.toast(err.message); }
   });
-  el('shop-store').addEventListener('change', (e) => {
-    shop.store = e.currentTarget.value;
+  el('shop-store').addEventListener('change', async (e) => {
+    const want = e.currentTarget.value;
+    if (SW.offeredStores(feedSet, data.byId).length) {
+      // v0.3.0: one store at a time. Picking another store here is the same switch as "Shop at" on the list.
+      const ok = await switchToStore(want);
+      e.currentTarget.value = shop.store;
+      if (ok) shop.offset = 0;
+      return;
+    }
+    shop.store = want;
     saveShopStore(shop.store);
     shop.offset = 0;
     renderShop();
@@ -1616,8 +1635,139 @@ function unlockError(err) {
   return 'Could not unlock the price snapshot.';
 }
 
+
+// ---------- v0.3.0: several stores, "Shop at" ----------
+/** Opens one store's file from the key cache (no prompt). Returns { catalog, index } or null when a passphrase is needed. */
+async function openStoreFeed(key) {
+  const env = !key || key === feedSet?.primaryKey ? priceEnv : await Prices.loadStoreEnvelope(feedSet, key);
+  if (!env) throw new Error(`The price file for ${key} is missing`);
+  return Prices.unlockWithCache(env, undefined, undefined, timedDecode, Prices.slotFor(feedSet, key));
+}
+/** The store this device last used, falling back to the primary file's store if its file can't be opened. */
+async function openStartStore() {
+  const want = SW.startKey(feedSet, loadShopStore());
+  if (want && want !== feedSet?.primaryKey) {
+    try { const res = await openStoreFeed(want); if (res) return res; } catch { /* fall back to the primary store below */ }
+    saveShopStore(feedSet.primaryKey);
+  }
+  return Prices.unlockWithCache(priceEnv, undefined, undefined, timedDecode);
+}
+
+function renderShopAt() {
+  const offered = SW.offeredStores(feedSet, data.byId);
+  const box = el('shopat');
+  box.hidden = offered.length === 0;
+  if (!offered.length) return;
+  const cur = (feed ? shop.store : SW.startKey(feedSet, loadShopStore())) || offered[0].key;
+  const o = offered.find((x) => x.key === cur) ?? offered[0];
+  el('shopat-label').textContent = o.short;
+  el('shopat-btn').setAttribute('aria-label', `Shop at ${o.name}. Change store`);
+  el('shopat-btn').setAttribute('aria-busy', String(switching));
+}
+const shopAtMenu = () => el('shopat-menu');
+function closeShopAt(focusBack = false) {
+  if (shopAtMenu().hidden) return;
+  shopAtMenu().hidden = true;
+  el('shopat-btn').setAttribute('aria-expanded', 'false');
+  if (focusBack) el('shopat-btn').focus();
+}
+function openShopAt() {
+  if (switching) return;
+  if (!feed) { blockedSwitch(); return; }
+  const offered = SW.offeredStores(feedSet, data.byId);
+  const svg = (id, cls) => { const x = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); x.setAttribute('class', cls); x.setAttribute('aria-hidden', 'true'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', `#${id}`); x.append(u); return x; };
+  el('shopat-items').replaceChildren(...offered.map((o) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'mi'; b.setAttribute('role', 'menuitemradio'); b.dataset.storeKey = o.key;
+    b.setAttribute('aria-checked', String(o.key === shop.store));
+    const t = document.createElement('span');
+    const n = document.createElement('span'); n.textContent = o.name;
+    t.append(n);
+    if (o.hint) { const h = document.createElement('span'); h.className = 'hint'; h.textContent = o.hint; t.append(h); }
+    b.append(t, svg('i-check', 'icon icon-18 tick'));
+    return b;
+  }));
+  const m = shopAtMenu();
+  m.hidden = false;
+  const btn = el('shopat-btn');
+  const r = btn.getBoundingClientRect();
+  const w = m.offsetWidth;
+  m.style.setProperty('top', `${Math.round(r.bottom + 6)}px`);
+  m.style.setProperty('left', `${Math.round(Math.max(8, Math.min(window.innerWidth - w - 8, r.left)))}px`);
+  btn.setAttribute('aria-expanded', 'true');
+  (m.querySelector('[aria-checked="true"]') ?? m.querySelector('.mi')).focus();
+}
+function blockedSwitch() {
+  UI.setStatus(el('list-status'), SW.UNLOCK_TO_SWITCH, 'error');
+  UI.toast(SW.UNLOCK_TO_SWITCH);
+  location.hash = '#shop';
+}
+function bindShopAt() {
+  el('shopat-btn').addEventListener('click', (e) => { e.stopPropagation(); if (shopAtMenu().hidden) openShopAt(); else closeShopAt(true); });
+  shopAtMenu().addEventListener('click', async (e) => {
+    e.stopPropagation();
+    const mi = e.target.closest('[data-store-key]');
+    if (!mi) return;
+    closeShopAt(true);
+    if (mi.dataset.storeKey !== shop.store) await switchToStore(mi.dataset.storeKey);
+  });
+  shopAtMenu().addEventListener('keydown', (e) => {
+    const items = [...shopAtMenu().querySelectorAll('.mi')];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeShopAt(true); }
+    if (e.key === 'Tab') closeShopAt();
+  });
+  document.addEventListener('click', (e) => { if (!shopAtMenu().contains(e.target)) closeShopAt(); });
+}
+
+/**
+ * Switches the whole app to another store: loads that store's prices, moves every store-tagged line to it (re-priced
+ * and re-aisled by SKU; lines it doesn't carry are flagged, not dropped), and remembers the store for the Shop view
+ * and recipes. Needs the prices unlocked. Returns true when the switch happened. Undo restores everything.
+ */
+async function switchToStore(key) {
+  if (switching || !key || key === shop.store) return false;
+  if (!feed) { blockedSwitch(); return false; }
+  switching = true;
+  renderShopAt();
+  try {
+    let res = null;
+    try { res = await openStoreFeed(key); } catch (err) {
+      console.warn(`store switch: ${err?.message || err}`);
+      UI.toast(`Couldn't open the prices for ${SW.storeName(key, data.byId)}. Your list is unchanged.`);
+      return false;
+    }
+    if (!res) { blockedSwitch(); return false; }
+    const name = SW.storeName(key, data.byId);
+    const look = C.storeLookup(res.catalog, key, data.byId);
+    if (!look) { UI.toast(`${name} isn't in its price file. Your list is unchanged.`); return false; }
+    const target = { ...look, name };
+    const prev = { state, feed, choice: SW.readStoreChoice(localStorage), from: shop.store };
+    const done = L.switchStore(state, target);
+    SW.saveBeforeSwitch(localStorage, { from: prev.from, to: key });
+    saveShopStore(key);
+    try { localStorage.setItem(RX_STORE_KEY, key); } catch { /* device-only */ }
+    rxApi?.reloadPrefs();
+    shop.dept = ''; shop.offset = 0;
+    showShop(res);
+    commit(done.state);
+    rxApi?.render();
+    UI.toast(L.switchedText(SW.shortName(name), done.counts), () => {
+      SW.writeStoreChoice(localStorage, prev.choice);
+      rxApi?.reloadPrefs();
+      showShop(prev.feed);
+      commit(prev.state);
+      rxApi?.render();
+    }, 12000);
+    return true;
+  } finally { switching = false; renderShopAt(); }
+}
+
 async function initPrices() {
   bindShop();
+  bindShopAt();
   el('unlock-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const input = el('unlock-pass');
@@ -1626,10 +1776,13 @@ async function initPrices() {
     UI.setStatus(el('unlock-status'), 'Unlocking…');
     const t0 = performance.now();
     try {
-      const res = await Prices.unlockWithPassphrase(priceEnv, input.value, undefined, undefined, timedDecode);
+      let res = await Prices.unlockWithPassphrase(priceEnv, input.value, undefined, undefined, timedDecode);
       perf.unlockTotal = performance.now() - t0;
       input.value = '';
       UI.setStatus(el('unlock-status'), '');
+      // v0.3.0: the passphrase is now cached, so the store this device last used (if it isn't the primary file) opens too.
+      const want = SW.startKey(feedSet, loadShopStore());
+      if (want && want !== feedSet.primaryKey) res = (await openStartStore().catch(() => null)) ?? res;
       showShop(res);
       perf.usable = performance.now() - t0;
       rxApi?.retryCache();   // same household passphrase: the recipes open too
@@ -1646,7 +1799,8 @@ async function initPrices() {
     showShop(null);
     UI.setStatus(el('unlock-status'), 'Passphrase forgotten on this device.');
   });
-  priceEnv = await Prices.loadFeed();
+  feedSet = await Prices.loadFeedSet();
+  priceEnv = feedSet?.env ?? null;
   feedAvailable = Boolean(priceEnv);
   document.querySelectorAll('[data-needs-feed]').forEach((n) => { n.hidden = !feedAvailable; });
   if (!feedAvailable) { route(); return; }
@@ -1654,7 +1808,7 @@ async function initPrices() {
   route();
   const t0 = performance.now();
   try {
-    const res = await Prices.unlockWithCache(priceEnv, undefined, undefined, timedDecode);
+    const res = await openStartStore();
     if (res) { showShop(res); perf.usable = performance.now() - t0; perf.cached = true; rxApi?.render(); } else showShop(null);
   } catch (err) {
     console.warn(`price feed: ${feedProblem(err)}`);
@@ -1697,7 +1851,7 @@ async function init() {
     },
     onRecipesUnlocked: async () => {
       if (feed || !priceEnv) return;
-      try { const res = await Prices.unlockWithCache(priceEnv, undefined, undefined, timedDecode); if (res) { showShop(res); rxApi.render(); } } catch { /* prices keep their own lock */ }
+      try { const res = await openStartStore(); if (res) { showShop(res); rxApi.render(); } } catch { /* prices keep their own lock */ }
     },
   });
   try {

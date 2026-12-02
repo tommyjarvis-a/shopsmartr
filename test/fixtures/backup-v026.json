@@ -1,0 +1,168 @@
+{
+ "schema": "shopsmartr.backup/2",
+ "saveId": "fixture-v026",
+ "appVersion": "0.2.6-alpha.3",
+ "createdAt": "2026-11-21T12:00:00.000Z",
+ "list": {
+  "items": [
+   {
+    "id": "i-milk",
+    "name": "Wegmans Vitamin D Whole Milk",
+    "qty": 2,
+    "unit": "",
+    "notes": "",
+    "storeId": "wegmans-90",
+    "priced": {
+     "each": 2.99,
+     "approx": false,
+     "regular": null,
+     "onSale": false,
+     "unitPriceText": "$2.99/gallon",
+     "size": "1 gallon",
+     "aisle": "Dairy 6",
+     "sku": "94427",
+     "store": "Wegmans #90",
+     "chain": "wegmans",
+     "storeNo": "90",
+     "asOf": "2026-11-15T02:57:00Z",
+     "shelf": 2.99,
+     "unitPrice": 2.99,
+     "unitOf": "gal",
+     "byWeight": false
+    },
+    "checked": false
+   },
+   {
+    "id": "i-ban",
+    "name": "Bananas, Sold by the Each",
+    "qty": 6,
+    "unit": "",
+    "notes": "",
+    "storeId": "wegmans-90",
+    "priced": {
+     "each": 0.19,
+     "approx": true,
+     "regular": null,
+     "onSale": false,
+     "unitPriceText": "$0.49/lb.",
+     "size": null,
+     "aisle": "Produce",
+     "sku": "92685",
+     "store": "Wegmans #90",
+     "chain": "wegmans",
+     "storeNo": "90",
+     "asOf": "2026-11-15T02:57:00Z",
+     "shelf": 0.19,
+     "unitPrice": 0.49,
+     "unitOf": "lb",
+     "byWeight": true
+    },
+    "checked": false
+   },
+   {
+    "id": "i-brie",
+    "name": "Brie wedge",
+    "qty": 1,
+    "unit": "",
+    "notes": "",
+    "storeId": "wegmans-90",
+    "priced": {
+     "each": 6.49,
+     "approx": false,
+     "regular": 7.99,
+     "onSale": true,
+     "unitPriceText": "$12.98/lb.",
+     "size": "8 oz",
+     "aisle": "Cheese Shop",
+     "sku": "55555",
+     "store": "Wegmans #90",
+     "chain": "wegmans",
+     "storeNo": "90",
+     "asOf": "2026-11-15T02:57:00Z",
+     "shelf": 6.49,
+     "unitPrice": 12.98,
+     "unitOf": "lb",
+     "byWeight": false
+    },
+    "recipe": {
+     "id": "77",
+     "title": "Cheese board"
+    },
+    "covers": "cheese",
+    "checked": false
+   },
+   {
+    "id": "i-candles",
+    "name": "birthday candles",
+    "qty": 1,
+    "unit": "",
+    "notes": "blue ones",
+    "storeId": "wegmans-90",
+    "checked": false
+   },
+   {
+    "id": "i-plates",
+    "name": "paper plates",
+    "qty": 1,
+    "unit": "pack",
+    "notes": "",
+    "storeId": "",
+    "checked": false
+   },
+   {
+    "id": "i-tops",
+    "name": "Tops bread",
+    "qty": 1,
+    "unit": "",
+    "notes": "",
+    "storeId": "tops-1",
+    "checked": false
+   },
+   {
+    "id": "i-oj",
+    "name": "Orange juice",
+    "qty": 1,
+    "unit": "",
+    "notes": "",
+    "storeId": "wegmans-90",
+    "priced": {
+     "each": 3.49,
+     "approx": false,
+     "regular": null,
+     "onSale": false,
+     "unitPriceText": null,
+     "size": "52 oz",
+     "aisle": "Dairy 5",
+     "sku": "31111",
+     "store": "Wegmans #90",
+     "chain": "wegmans",
+     "storeNo": "90",
+     "asOf": "2026-11-15T02:57:00Z",
+     "shelf": 3.49,
+     "unitPrice": null,
+     "unitOf": "",
+     "byWeight": false
+    },
+    "checked": true
+   }
+  ]
+ },
+ "favorites": {
+  "items": [],
+  "meals": [],
+  "recipes": []
+ },
+ "stores": {
+  "shopStore": "wegmans:90",
+  "selectedStoreIds": [
+   "wegmans-90"
+  ]
+ },
+ "settings": {
+  "zip": "14221",
+  "radiusMi": 10,
+  "chains": []
+ },
+ "prefs": {},
+ "userRecipes": []
+}

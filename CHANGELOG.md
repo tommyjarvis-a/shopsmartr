@@ -2,6 +2,45 @@
 
 All notable changes to Happy Wife Helper (formerly ShopSmartR; the repo keeps the shopsmartr name). This project is in **alpha**; data and UI may change.
 
+## [0.3.0-alpha] - 2026-12-02 (alpha)
+
+Three stores. Happy Wife Helper now prices at **Wegmans Transit Rd. (#90, as before)**, **Fairport Rd. (#4, East Rochester)** and
+**Monroe Ave. (#25, Rochester/Pittsford)**, and the list has a **Shop at** switch. Store numbers and addresses come from
+wegmans.com/api/stores and each store's page.
+
+### Added
+- **Shop at, on the List.** A "Shop at: Transit Rd." chip under the title opens a small menu of the three stores. Choosing one moves **every
+  store-tagged line** to that store and **re-prices it by SKU**, so the price, size, sale and **aisle** are that store's own. Aisles really differ:
+  the same milk is in Dairy 6 at Transit Rd. and Dairy 2 at Fairport Rd. "Any store" lines, lines you typed without a price, and lines on a hidden
+  chain are left alone. Lines for the same product that now sit at the same store are combined (quantities add), like adding it twice.
+- **Not sold at <store>.** A line the new store doesn't carry is **kept, never dropped**. Its old price is removed (no stale price), it shows a
+  red "Not sold at Wegmans Fairport Rd." flag, it is left out of the totals, and the list counts them ("2 not sold here"). Switch to a store
+  that carries it and it is priced again.
+- **Undo.** The switch toast has Undo, which puts back the list, the Shop store and the recipe store. A copy of the list is also kept in this
+  browser just before the switch (`shopsmartr:beforeSwitch:v1.bak`, not part of Save list).
+- **Store walk order.** Each store's file carries that store's aisle order (from its own layout), so the Aisle sort follows how that store is
+  walked (Fairport Rd. starts with Floral and "Aisle A", Transit Rd. with Produce). Lines remember the position (`priced.pos`); older lines get it
+  from the open feed. With the Aisle sort on, a small heading appears each time the aisle changes. The other sorts show no headings.
+- **One store at a time.** The chosen store is remembered on this device (`shopsmartr:shopStore:v1`, already in Save list) and recipes
+  (`shopsmartr:rxStore:v1`) price at the same store. The Shop tab's store picker lists the three stores and does the same switch. Only the chosen
+  store's file (about 2 to 2.5 MB) is opened, and the others load when you switch to them.
+- Needs the prices unlocked: with them locked, switching says **"Unlock prices to switch"** and nothing changes.
+- `data/stores.json` has Wegmans Fairport Rd. (#4, 851 Fairport Rd., East Rochester 14445) and Wegmans Monroe Ave. (#25, 3195 Monroe Ave.,
+  Rochester 14618), so their names and addresses show on the list.
+
+### Data (private shopsmartr-data v0.5.0)
+- One encrypted file per store: `data/prices.enc` is still **#90** (every older build keeps reading it), plus `data/prices-4.enc` and
+  `data/prices-25.enc`, all AES-GCM with the same household passphrase. The manifest `data/prices.json` keeps its old top-level fields and adds
+  `stores: [{ key, file, updated, itemCount, complete, envelope }]`.
+- **Before the new files exist the app behaves exactly as before:** a manifest without `stores` means a single-store feed, the "Shop at" chip
+  stays hidden, and nothing else changes. A listed store whose file can't be opened leaves the list as it is.
+- The Shop store picker and recipes use whichever store file is open.
+
+### Compatibility
+- Existing saves, Favorites, backups and storage keys are unchanged (`shopsmartr:v1` stays version 1). New line fields are optional and additive
+  (`noMatch`, `priced.pos`); a v0.2.6 save loads untouched, and older builds ignore the new fields.
+- `.gitignore` now also ignores `data/prices-*.enc` (ciphertext is added on purpose by the publisher, with `git add -f`).
+
 ## [0.2.6-alpha.3] - 2026-11-21 (alpha)
 
 Patch for Tester's v0.2.6-alpha.2 gate (fe087b6, GO): one Low.

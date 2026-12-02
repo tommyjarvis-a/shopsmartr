@@ -1,6 +1,6 @@
 // DOM rendering only. Clones <template>s from index.html and fills them with textContent,
 // so a reskin changes markup/CSS and never the logic modules.
-import { formatQty, UNITS, linePrice, noPriceText, priceText, money, totals as listTotals } from './list.js';
+import { formatQty, UNITS, linePrice, noPriceText, noMatchText, priceText, money, totals as listTotals } from './list.js';
 import { estimate, regularEach } from './catalog.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -100,13 +100,14 @@ function countLine(el, g, collapsed) {
   const n = g.items.length;
   const left = g.items.filter((i) => !i.checked).length;
   const priced = g.items.filter((i) => linePrice(i)).length;
+  const gone = g.items.filter((i) => i.noMatch && !i.priced).length;   // v0.3.0: not sold at this store
   const b = document.createElement('b');
   b.textContent = left ? `${left} left` : 'Done';
   el.replaceChildren();
   el.classList.toggle('done', left === 0);
   if (collapsed) el.append(`${n} item${n === 1 ? '' : 's'} · `, b);
-  else el.append(b, ` · ${priced === n ? 'all priced' : `${priced}/${n} priced`}`);
-  return { n, left, priced };
+  else el.append(b, ` · ${priced === n ? 'all priced' : `${priced}/${n} priced`}${gone ? ` · ${gone} not sold here` : ''}`);
+  return { n, left, priced, gone };
 }
 
 /**
@@ -153,15 +154,38 @@ export function renderList(container, sections, opts) {
     sec.classList.toggle('all-done', c.left === 0);
     btn.setAttribute('aria-label', [g.name, g.address || (g.key ? '' : 'unpriced or manual items'),
       t.priced ? `${t.approx ? 'about ' : ''}${money(t.all)}` : 'no prices',
-      c.left ? `${c.left} left` : 'done', `${c.priced} of ${c.n} priced`].filter(Boolean).join(', '));
+      c.left ? `${c.left} left` : 'done', `${c.priced} of ${c.n} priced`, c.gone ? `${c.gone} not sold here` : ''].filter(Boolean).join(', '));
     btn.addEventListener('click', () => opts.onCollapse(g.key || 'any'));
     const ul = $('[data-items]', sec);
     ul.id = `${id}-rows`;
     ul.hidden = collapsed;
     ul.setAttribute('aria-label', solo ? 'List items' : `${g.name} items`);
-    ul.replaceChildren(...g.items.map((it) => renderItem(it, g.key, opts)));
+    ul.replaceChildren(...rowsWithAisleHeads(g.items, g.key, opts));
     return sec;
   }));
+}
+
+/**
+ * v0.3.0: with the Aisle sort on (opts.aisleHeads), a small heading each time the aisle changes, so the list reads
+ * like a walk through that store. No headings for any other sort. Lines without an aisle (or not sold here) go last.
+ */
+function rowsWithAisleHeads(items, sectionKey, opts) {
+  if (!opts.aisleHeads) return items.map((it) => renderItem(it, sectionKey, opts));
+  const rows = [];
+  let last;
+  for (const it of items) {
+    const a = it.priced?.aisle || '';
+    if (a !== last) {
+      const h = document.createElement('li');
+      h.className = 'aisle-head';
+      h.dataset.aisleHead = a;
+      h.textContent = a || 'No aisle';
+      rows.push(h);
+      last = a;
+    }
+    rows.push(renderItem(it, sectionKey, opts));
+  }
+  return rows;
 }
 
 function renderItem(it, sectionKey, { onToggle, onEdit, onRemove, chainName = (c) => c, star = null }) {
@@ -218,6 +242,17 @@ function renderItem(it, sectionKey, { onToggle, onEdit, onRemove, chainName = (c
       $('[data-meta-line]', li).append(hint);
       edit.setAttribute('aria-label', `Edit ${it.name}, no price for ${formatQty(it)}${tail}`);
     }
+  }
+  if (it.noMatch && !it.priced) {
+    // v0.3.0: the store switch kept this line but the new store doesn't carry it: no price, a clear flag.
+    const flag = document.createElement('span');
+    flag.className = 'nohint nomatch';
+    flag.dataset.nomatch = '';
+    flag.textContent = noMatchText(it);
+    if (it.noMatch.was) flag.title = `Was ${priceText(it.noMatch.was.each)}${it.noMatch.was.store ? ` at ${it.noMatch.was.store}` : ''}`;
+    $('[data-meta-line]', li).append(flag);
+    li.classList.add('no-match');
+    edit.setAttribute('aria-label', `Edit ${it.name}, ${noMatchText(it).toLowerCase()}`);
   }
   const sb = $('[data-fav-star]', li);
   const st = star?.(it);
@@ -447,7 +482,7 @@ export function renderTotals(items) {
       const b = document.createElement('span'); b.textContent = `${priceText(t.remaining, t.approxRemaining)} left`;
       split.replaceChildren(a, b);
     } else split.textContent = `In cart ${money(t.inCart)} · ${priceText(t.remaining, t.approxRemaining)} left`;
-    $('[data-total-count]', box).textContent = `${t.priced} priced${t.unpriced ? ` · ${t.unpriced} unpriced` : ''}`;
+    $('[data-total-count]', box).textContent = `${t.priced} priced${t.unpriced ? ` · ${t.unpriced} unpriced` : ''}${t.noMatch ? ` · ${t.noMatch} not sold here` : ''}`;
   }
   return t;
 }

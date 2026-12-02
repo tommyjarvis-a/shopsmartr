@@ -123,25 +123,67 @@ export async function loadEnvelope(url = PRICES_URL, fetchFn = globalThis.fetch)
   } catch { return null; }
 }
 
-/** Reads the manifest; returns { available, file, updated } or null. */
+const STORE_KEY_RE = /^[a-z][a-z0-9]{0,23}:\d{1,6}$/;
+const FILE_RE = /^[\w.-]+\.enc$/;
+
+/** v0.3.0: the manifest's optional per-store list. Entries with an odd key or file name are dropped; at most 12. */
+export function cleanManifestStores(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const s of list.slice(0, 12)) {
+    if (!s || typeof s !== 'object' || typeof s.key !== 'string' || !STORE_KEY_RE.test(s.key) || seen.has(s.key)) continue;
+    if (typeof s.file !== 'string' || !FILE_RE.test(s.file)) continue;
+    seen.add(s.key);
+    out.push({ key: s.key, file: s.file, updated: typeof s.updated === 'string' ? s.updated : null, itemCount: Number.isInteger(s.itemCount) ? s.itemCount : null, complete: s.complete !== false });
+  }
+  return out;
+}
+
+/**
+ * Reads the manifest; returns { available, file, updated, stores } or null. `file` is the primary store's file
+ * (store #90, data/prices.enc, exactly what builds before multi-store read). `stores` is the additive per-store
+ * list ([] for an old manifest, which means a single-store feed).
+ */
 export async function loadManifest(url = MANIFEST_URL, fetchFn = globalThis.fetch) {
   try {
     const r = await fetchFn(url, { cache: 'no-cache' });
     if (!r.ok) return null;
     const m = await r.json();
     if (!m || m.schema !== 'shopsmartr.pricefeed/1' || typeof m.available !== 'boolean') return null;
-    const file = typeof m.file === 'string' && /^[\w.-]+\.enc$/.test(m.file) ? m.file : 'prices.enc';
-    return { available: m.available, file, updated: typeof m.updated === 'string' ? m.updated : null };
+    const file = typeof m.file === 'string' && FILE_RE.test(m.file) ? m.file : 'prices.enc';
+    return { available: m.available, file, updated: typeof m.updated === 'string' ? m.updated : null, stores: cleanManifestStores(m.stores) };
   } catch { return null; }
 }
 
 /** Manifest first; fetches the envelope only when the manifest says a feed exists. */
 export async function loadFeed(fetchFn = globalThis.fetch, manifestUrl = MANIFEST_URL) {
-  const m = await loadManifest(manifestUrl, fetchFn);
-  if (!m || !m.available) return null;
-  const base = manifestUrl.slice(0, manifestUrl.lastIndexOf('/') + 1);
-  return loadEnvelope(base + m.file, fetchFn);
+  return (await loadFeedSet(fetchFn, manifestUrl))?.env ?? null;
 }
+
+/**
+ * v0.3.0: { env, manifest, stores, primaryKey } or null. env is the primary store's envelope (the same one loadFeed
+ * returns), so a manifest without `stores` behaves exactly as before. stores lists every store file the manifest
+ * names (a store whose file is the primary's keeps that file), primaryKey is the key of the primary file or ''.
+ */
+export async function loadFeedSet(fetchFn = globalThis.fetch, manifestUrl = MANIFEST_URL) {
+  const manifest = await loadManifest(manifestUrl, fetchFn);
+  if (!manifest || !manifest.available) return null;
+  const base = manifestUrl.slice(0, manifestUrl.lastIndexOf('/') + 1);
+  const env = await loadEnvelope(base + manifest.file, fetchFn);
+  if (!env) return null;
+  const primary = manifest.stores.find((s) => s.file === manifest.file);
+  return { env, manifest, base, stores: manifest.stores, primaryKey: primary?.key ?? '' };
+}
+
+/** Another store's envelope (null when missing or malformed). */
+export const loadStoreEnvelope = (set, key, fetchFn = globalThis.fetch) => {
+  const st = set?.stores.find((s) => s.key === key);
+  return st ? loadEnvelope(set.base + st.file, fetchFn) : Promise.resolve(null);
+};
+
+/** Key-cache slot for a store's file: the primary keeps the original "aes" slot, others get their own. */
+export const slotFor = (set, key) => (!key || key === set?.primaryKey ? 'aes' : `aes:${key}`);
 
 // ---------- device key cache ----------
 const DB = 'shopsmartr-keys';

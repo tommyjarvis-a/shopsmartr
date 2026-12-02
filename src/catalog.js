@@ -25,6 +25,18 @@ export function tokenize(text) {
     .replace(/&/g, ' and ').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 
+/** v0.3.0: a store's walk order { "Dairy 2": 3200, ... } from the encrypted file (aisle name -> position). Bad rows are dropped. */
+export function cleanAisleOrder(x) {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
+  const out = {};
+  let n = 0;
+  for (const [k, v] of Object.entries(x)) {
+    if (n >= 1000) break;
+    if (typeof k === 'string' && k && k.length <= 80 && typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 1e7) { out[k] = Math.round(v); n += 1; }
+  }
+  return n ? out : null;
+}
+
 const STR_COLS = ['sku', 'name', 'brand', 'size', 'unit', 'unitPriceText', 'saleText', 'aisle', 'category'];
 /** Prices at or above this are treated as bad rows (matches the list's limit). */
 export const MAX_PRICE = 1e6;
@@ -35,7 +47,7 @@ export function normalizeDoc(doc) {
   const schema = String(doc.schema ?? '');
   if (!/^shopsmartr\.prices\/(v1|1|2|v2)$/.test(schema)) throw new Error(`Unsupported price schema ${schema || '(none)'}`);
   const stores = (Array.isArray(doc.stores) ? doc.stores : []).filter((s) => s && s.chain && s.storeId != null)
-    .map((s) => ({ chain: String(s.chain), storeId: String(s.storeId), name: str(s.name) ?? `${s.chain} #${s.storeId}` }));
+    .map((s) => { const ao = cleanAisleOrder(s.aisleOrder); return { chain: String(s.chain), storeId: String(s.storeId), name: str(s.name) ?? `${s.chain} #${s.storeId}`, ...(ao ? { aisleOrder: ao } : {}) }; });
   const storeIdx = new Map(stores.map((s, i) => [`${s.chain}:${s.storeId}`, i]));
   const deptNames = [];
   const deptIdx = new Map();
@@ -396,6 +408,8 @@ export function regularEach(it) {
 export function pricedFields(cat, it, directory = {}) {
   const est = estimate(it);
   const dirId = `${it.chain}-${it.storeId}`;
+  // v0.3.0: the aisle's walk-order position at this store (only when the feed carries the store's aisleOrder).
+  const pos = it.aisle ? cat?.stores?.find((s) => s.chain === it.chain && s.storeId === it.storeId)?.aisleOrder?.[it.aisle] : undefined;
   return {
     storeId: directory[dirId] ? dirId : '',
     priced: {
@@ -403,7 +417,38 @@ export function pricedFields(cat, it, directory = {}) {
       unitPriceText: it.unitPriceText, size: it.size, aisle: it.aisle, sku: it.sku,
       store: storeLabel(it), chain: it.chain, storeNo: it.storeId, asOf: cat.asOf,
       shelf: it.price, unitPrice: it.unitPrice, unitOf: unitOf(it), byWeight: it.soldByWeight,
+      ...(Number.isFinite(pos) ? { pos } : {}),
     },
+  };
+}
+
+const skuMemo = new WeakMap();
+/** Map sku -> row index for one catalog store ("wegmans:4"); built once per catalog. Null when the store isn't in it. */
+export function skuIndex(cat, key) {
+  let per = skuMemo.get(cat);
+  if (!per) { per = new Map(); skuMemo.set(cat, per); }
+  if (per.has(key)) return per.get(key);
+  const si = cat.stores.findIndex((s) => storeKey(s) === key);
+  if (si < 0) { per.set(key, null); return null; }
+  const m = new Map();
+  const { sku, store } = cat.cols;
+  for (let i = 0; i < cat.n; i += 1) if (store[i] === si && sku[i] != null && !m.has(sku[i])) m.set(sku[i], i);
+  per.set(key, m);
+  return m;
+}
+
+/**
+ * The price lookup the list's store switch uses: find(sku) -> { storeId, priced } for that SKU at one store of the
+ * loaded catalog, or null when the store doesn't carry it. Also returns the store's facts for labels.
+ */
+export function storeLookup(cat, key, directory = {}) {
+  const idx = skuIndex(cat, key);
+  const st = cat.stores.find((s) => storeKey(s) === key);
+  if (!idx || !st) return null;
+  return {
+    key, chain: st.chain, storeNo: st.storeId, label: storeLabel({ chain: st.chain, storeId: st.storeId }), name: st.name,
+    dirId: directory[`${st.chain}-${st.storeId}`] ? `${st.chain}-${st.storeId}` : '',
+    find: (sku) => { const i = sku == null ? undefined : idx.get(String(sku)); return i === undefined ? null : pricedFields(cat, getItem(cat, i), directory); },
   };
 }
 

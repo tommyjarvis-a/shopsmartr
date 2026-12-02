@@ -20,7 +20,7 @@ const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 const NOW = new Date('2026-11-16T03:00:00Z');
 
 test('version 0.2.6-alpha in version.js, package.json and the CHANGELOG', () => {
-  assert.match(VERSION, /^0\.2\.6-alpha(\.\d+)?$/);   // v0.2.6-alpha.1: exact version is checked in v026a1.test.mjs
+  assert.match(VERSION, /^0\.(2\.6|3\.\d+)-alpha(\.\d+)?$/);   // v0.2.6-alpha.1: exact version is checked in v026a1.test.mjs
   assert.equal(JSON.parse(read('package.json')).version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.2\.6-alpha\]/);
 });

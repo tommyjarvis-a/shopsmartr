@@ -122,6 +122,11 @@
             <h1 id="list-title" tabindex="-1">My list</h1>
             <p class="faint" id="list-meta"></p>
             <p class="faint list-store" id="list-store" hidden><span class="dot" aria-hidden="true"></span><span class="t"><span data-store-name></span><span data-store-addr></span></span></p>
+            <p class="shopat" id="shopat" hidden>
+              <button type="button" class="sort-btn shopat-btn" id="shopat-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="shopat-menu">
+                <svg class="icon icon-18 ico" aria-hidden="true"><use href="#i-store"/></svg><span><span class="k">Shop at:</span> <span id="shopat-label"></span></span><svg class="icon icon-18" aria-hidden="true"><use href="#i-chev"/></svg>
+              </button>
+            </p>
           </div>
           <button type="button" class="sort-btn mob-only" id="sort-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="sort-menu" hidden>
             <svg class="icon icon-18 ico" aria-hidden="true"><use href="#i-sort"/></svg><span><span class="k">Sort:</span> <span id="sort-btn-label">A–Z</span></span><svg class="icon icon-18" aria-hidden="true"><use href="#i-chev"/></svg>
@@ -398,6 +403,13 @@
     <button type="button" class="mi" role="menuitem" data-action="ads" aria-haspopup="dialog"><svg class="icon icon-20" aria-hidden="true"><use href="#i-tag"/></svg>Weekly ads<svg class="icon chev" aria-hidden="true"><use href="#i-chev-r"/></svg></button>
     <div class="sep" role="separator"></div>
     <button type="button" class="mi" role="menuitem" data-action="about" aria-haspopup="dialog"><svg class="icon icon-20" aria-hidden="true"><use href="#i-info"/></svg>About<span class="sub" data-version></span></button>
+  </div>
+
+ <div class="menu sort-menu shopat-menu" id="shopat-menu" role="menu" aria-labelledby="shopat-menu-h" hidden>
+    <p class="mh" id="shopat-menu-h">Shop at</p>
+    <div id="shopat-items"></div>
+    <div class="sep" role="separator"></div>
+    <p class="menu-foot">Switching re-prices your list and updates each item's aisle for that store. Items the store doesn't carry stay on the list, flagged. You can undo it.</p>
   </div>
 
   <div class="menu sort-menu" id="sort-menu" role="menu" aria-labelledby="sort-menu-h" hidden>

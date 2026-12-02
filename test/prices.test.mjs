@@ -100,7 +100,7 @@ test('L1: manifest gates the envelope fetch, so no feed means no 404', async () 
   assert.equal(await P.loadFeed(fakeFetch({})), null);      // manifest missing
   assert.equal(await P.loadFeed(fakeFetch({ 'data/prices.json': { available: 'yes' } })), null);
   assert.deepEqual(await P.loadManifest('data/prices.json', fakeFetch({ 'data/prices.json': { ...live, file: '../evil.js' } })),
-    { available: true, file: 'prices.enc', updated: '2026-11-14T15:00Z' });
+    { available: true, file: 'prices.enc', updated: '2026-11-14T15:00Z', stores: [] });   // v0.3.0: stores is additive ([] = single-store feed)
 });
 
 // v2: gzip inside, AAD binds the z flag. Fixture made with the reference encryptJSON (FAKE data).

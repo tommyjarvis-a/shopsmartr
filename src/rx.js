@@ -18,7 +18,8 @@ export const RX_SORT_KEY = 'shopsmartr:rxSort:browse:v1';
 export const RX_COOK_SORT_KEY = 'shopsmartr:rxSort:cook:v1';
 /** v0.2.1: remembered swaps { "<ingredient key>|<store key>": sku } and the "Matched at" store. Device-only. */
 export const RX_SWAPS_KEY = 'shopsmartr:rxSwaps:v1';
-export const RX_STORE_KEY = 'shopsmartr:rxStore:v1';
+import { RX_STORE_KEY } from './rx-keys.js';
+export { RX_STORE_KEY };
 export function cleanSwaps(x) {
   const out = {};
   if (!x || typeof x !== 'object' || Array.isArray(x)) return out;

@@ -46,6 +46,9 @@ export function cleanItemInput(input = {}) {
   };
   const priced = cleanPriced(input.priced);
   if (priced) out.priced = priced;
+  // v0.3.0: "Not sold at <store>" flag a store switch leaves on a line the new store doesn't carry (it has no price).
+  const nm = priced ? null : cleanNoMatch(input.noMatch);
+  if (nm) out.noMatch = nm;
   // v0.2.0: back-link to the recipe a line was added from.
   const rid = input.recipe && (typeof input.recipe.id === 'string' || typeof input.recipe.id === 'number') ? String(input.recipe.id).slice(0, 40) : '';
   const rt = typeof input.recipe?.title === 'string' ? input.recipe.title.trim().slice(0, 160) : '';
@@ -67,6 +70,7 @@ export function cleanPriced(p) {
   const each = pNum(p.each);
   if (each == null) return null;
   const regular = pNum(p.regular);
+  const pos = typeof p.pos === 'number' && Number.isFinite(p.pos) && p.pos >= 0 && p.pos < 1e7 ? Math.round(p.pos) : null;
   return {
     each,
     approx: Boolean(p.approx),
@@ -84,6 +88,23 @@ export function cleanPriced(p) {
     unitPrice: pPos(p.unitPrice),
     unitOf: normUnit(p.unitOf),
     byWeight: Boolean(p.byWeight),
+    ...(pos != null ? { pos } : {}),   // v0.3.0: the aisle's walk-order number at that store (absent on older lines)
+  };
+}
+
+/**
+ * v0.3.0: { storeKey: "wegmans:4", storeNo, chain, store: "Wegmans Fairport Rd.", sku, was: { each, store, aisle, asOf } | null }
+ * or null. Optional and additive: lines saved by older builds never have it.
+ */
+export function cleanNoMatch(n) {
+  if (!n || typeof n !== 'object') return null;
+  const storeKey = pStr(n.storeKey, 80);
+  if (!storeKey || !/^[\w-]{1,40}:[\w-]{1,40}$/.test(storeKey)) return null;
+  const w = n.was && typeof n.was === 'object' ? n.was : null;
+  const each = w ? pNum(w.each) : null;
+  return {
+    storeKey, storeNo: pStr(n.storeNo, 40), chain: pStr(n.chain, 40), store: pStr(n.store, 80), sku: pStr(n.sku, 40),
+    was: each != null ? { each, store: pStr(w.store, 80), aisle: pStr(w.aisle, 40), asOf: pStr(w.asOf, 40) } : null,
   };
 }
 
@@ -176,6 +197,8 @@ export function totals(items) {
   const t = { all: 0, remaining: 0, inCart: 0, priced: 0, unpriced: 0, approx: false, approxRemaining: false };
   for (const it of items) {
     const line = linePrice(it);
+    // v0.3.0: a line the chosen store doesn't carry is counted on its own, not as "unpriced".
+    if (!line && it.noMatch && !it.priced) { t.noMatch = (t.noMatch ?? 0) + 1; continue; }
     if (!line) { t.unpriced += 1; continue; }
     t.priced += 1;
     t.all += line.total;
@@ -317,7 +340,7 @@ export function storeKeyOf(it) {
  * [{ key, name, address, chain, items, total }] where total is totals() over the section.
  * storesById is the stores.json directory; a price-only store falls back to the price's label.
  */
-export function storeSections(items, storesById = {}, sort = null, order = []) {
+export function storeSections(items, storesById = {}, sort = null, order = [], posOf = undefined) {
   const map = new Map();
   for (const it of items) {
     const k = storeKeyOf(it);
@@ -345,7 +368,7 @@ export function storeSections(items, storesById = {}, sort = null, order = []) {
       address: s ? [s.address, s.city].filter(Boolean).join(', ') : '',
       street: s?.address ?? '',
       chain: s?.chain ?? fromPrice?.chain ?? '',
-      items: sort ? sortItems(its, sort) : its,
+      items: sort ? sortItems(its, sort, posOf) : its,
       total: totals(its),
     };
   });
@@ -381,16 +404,31 @@ export function compareAisles(a, b) {
 }
 
 /**
+ * v0.3.0: aisle order for two lines. Lines with a walk-order number (the store's own layout) go by that number;
+ * a line with a number goes before one without; lines without numbers (older saves) keep the name-based order.
+ * Lines with no aisle at all go last either way. A consistent weak order, so the sort stays transitive.
+ */
+export function compareByAisle(a, b, posOf = (it) => it.priced?.pos) {
+  const x = a.priced?.aisle; const y = b.priced?.aisle;
+  if (!x || !y) return x ? -1 : y ? 1 : 0;
+  const px = posOf(a); const py = posOf(b);
+  const hx = Number.isFinite(px); const hy = Number.isFinite(py);
+  if (hx && hy) return (px - py) || COLL.compare(x, y);
+  if (hx !== hy) return hx ? -1 : 1;
+  return compareAisles(x, y);
+}
+
+/**
  * Sorted copy of list lines (checked lines keep their place in the order; the done styling is
  * unchanged). Name is the tie-break. Price: by line total, high-low or low-high; lines without a
  * price (manual items, or an amount that can't be priced) always go last.
  */
-export function sortItems(items, sort) {
+export function sortItems(items, sort, posOf = (it) => it.priced?.pos) {
   const { by, dir } = cleanSort(sort);
   const idx = new Map(items.map((it, i) => [it, i]));
   const name = (a, b) => compareNames(a.name, b.name) || idx.get(a) - idx.get(b);
   if (by === 'name') return [...items].sort(name);
-  if (by === 'aisle') return [...items].sort((a, b) => compareAisles(a.priced?.aisle, b.priced?.aisle) || name(a, b));
+  if (by === 'aisle') return [...items].sort((a, b) => compareByAisle(a, b, posOf) || name(a, b));
   const price = new Map(items.map((it) => [it, linePrice(it)?.total ?? null]));
   const sign = dir === 'asc' ? 1 : -1;
   return [...items].sort((a, b) => {
@@ -434,4 +472,79 @@ export function addedText(it) {
   const line = linePrice(it);
   if (line) return `Added ${it.name} (${priceText(line.total, line.approx)})`;
   return `Added ${it.name} (${it?.priced ? noPriceText(it).toLowerCase() : 'no price'})`;
+}
+
+// ---------- store switch (v0.3.0) ----------
+/** Chain of a stores.json id such as "wegmans-4" ("" for none). */
+const chainOfStoreId = (id) => (typeof id === 'string' && id.includes('-') ? id.slice(0, id.indexOf('-')) : '');
+
+/**
+ * Moves every store-tagged, priced line to another store of the same chain and re-prices it there by SKU.
+ * target = catalog.storeLookup(): { key, chain, storeNo, name, dirId, find(sku) -> { storeId, priced } | null }.
+ * - A line the target carries gets that store's price, aisle and walk-order number; any "Not sold" flag is cleared.
+ * - A line it doesn't carry is KEPT: its old price is removed (never a stale one) and it gets noMatch ("Not sold at
+ *   <store>"), with the old price remembered in noMatch.was. It is left out of the totals and counted separately.
+ * - Left alone: "Any store" lines, manual lines (no price), lines on a hidden chain or tagged to another chain.
+ * - Open lines for the same SKU and unit that now sit at the same store are merged (quantities summed, like adding).
+ * Pure: returns { state, counts: { repriced, noMatch, merged, untouched } }.
+ */
+export function switchStore(state, target) {
+  const counts = { repriced: 0, noMatch: 0, merged: 0, untouched: 0 };
+  const touched = new Set();
+  const out = [];
+  for (const it of state.items) {
+    const tagged = chainOfStoreId(it.storeId);
+    const mine = isShownChain(target.chain) && (!tagged || tagged === target.chain)
+      && ((it.priced && it.priced.chain === target.chain) || (!it.priced && it.noMatch && it.noMatch.chain === target.chain));
+    if (!mine) { out.push(it); counts.untouched += 1; continue; }
+    const sku = it.priced?.sku ?? it.noMatch?.sku ?? null;
+    const hit = sku ? target.find(sku) : null;
+    let line;
+    if (hit) {
+      const { noMatch, ...rest } = it; // eslint-disable-line no-unused-vars
+      line = { ...rest, storeId: hit.storeId || target.dirId, priced: cleanPriced(hit.priced) };
+      counts.repriced += 1;
+    } else {
+      const { priced, ...rest } = it;
+      const was = priced ? { each: priced.each, store: priced.store, aisle: priced.aisle, asOf: priced.asOf } : (it.noMatch?.was ?? null);
+      line = { ...rest, storeId: target.dirId, noMatch: cleanNoMatch({ storeKey: target.key, storeNo: target.storeNo, chain: target.chain, store: target.name, sku, was }) };
+      counts.noMatch += 1;
+    }
+    touched.add(line);
+    out.push(line);
+  }
+  // Merge pass: same SKU + unit among the open lines that were just moved.
+  const seen = new Map();
+  const merged = [];
+  for (const it of out) {
+    const sku = it.priced?.sku ?? it.noMatch?.sku ?? null;
+    if (!touched.has(it) || it.checked || !sku) { merged.push(it); continue; }
+    const u = normUnit(it.unit);
+    const k = `${sku}|${u || it.unit}`;
+    const first = seen.get(k);
+    if (first && ((first.qty == null) === (it.qty == null) || !u)) {
+      const qty = first.qty == null && it.qty == null ? null : Math.min(MAX_QTY, Math.round(((first.qty ?? 1) + (it.qty ?? 1)) * 1000) / 1000);
+      const notes = [first.notes, it.notes].filter(Boolean).filter((n, i, a) => a.indexOf(n) === i).join('; ').slice(0, 500);
+      const m = { ...first, qty, notes };
+      if (!m.recipe && it.recipe) m.recipe = it.recipe;
+      if (!m.covers && it.covers) m.covers = it.covers;
+      merged[merged.indexOf(first)] = m;
+      touched.add(m); seen.set(k, m);
+      counts.merged += 1;
+    } else { merged.push(it); if (!first) seen.set(k, it); }
+  }
+  return { state: { ...state, items: merged }, counts };
+}
+
+/** "Not sold at Wegmans Fairport Rd." for a flagged line. */
+export const noMatchText = (it) => (it?.noMatch ? `Not sold at ${it.noMatch.store || 'this store'}` : '');
+
+/** Toast text after a store switch. */
+export function switchedText(storeName, c) {
+  const n = c.repriced + c.noMatch;
+  if (!n) return `Shop at ${storeName}. Nothing on your list needed re-pricing.`;
+  const bits = [`${c.repriced} re-priced`];
+  if (c.noMatch) bits.push(`${c.noMatch} not sold here`);
+  if (c.merged) bits.push(`${c.merged} combined`);
+  return `Now shopping at ${storeName}: ${bits.join(', ')}`;
 }

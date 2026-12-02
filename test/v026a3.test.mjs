@@ -13,9 +13,8 @@ const NOW = new Date('2026-11-21T12:00:00Z');
 const ing = (base) => ({ text: `1 ${base}`, base, qty: 1, unit: null, k: base });
 const link = { id: 'r1', title: 'Glazed Salmon' };
 
-test('version 0.2.6-alpha.3 in version.js, package.json and the CHANGELOG', () => {
-  assert.equal(VERSION, '0.2.6-alpha.3');
-  assert.equal(JSON.parse(read('package.json')).version, VERSION);
+test('version.js matches package.json, and the 0.2.6-alpha.3 CHANGELOG section is still there', () => {
+  assert.equal(JSON.parse(read('package.json')).version, VERSION);   // v0.3.0: the number moves on; this release's section stays in the CHANGELOG
   assert.match(read('CHANGELOG.md'), /## \[0\.2\.6-alpha\.3\]/);
 });
 
