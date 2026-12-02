@@ -1,0 +1,58 @@
+// Dev-only (not part of npm test, not part of the app). Builds a scratch copy of the app plus a FAKE three-store
+// encrypted price feed, for the browser smoke test (smoke.mjs). Only made-up items and a throwaway passphrase
+// generated for each run are used: no real feed, no real passphrase, nothing is written inside the repo.
+//   E2E_SITE   output folder (default: <os tmp>/shopsmartr-e2e/site; it is emptied first)
+import { cpSync, rmSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { webcrypto, randomBytes } from 'node:crypto';
+
+export const REPO = fileURLToPath(new URL('../../', import.meta.url));
+
+// Same envelope v1 as the app reads (AES-GCM-256, PBKDF2-SHA256 600k, AAD shopsmartr.prices.enc/v1).
+async function encryptV1(obj, passphrase) {
+  const te = new TextEncoder(); const iter = 600000; const aad = 'shopsmartr.prices.enc/v1';
+  const salt = webcrypto.getRandomValues(new Uint8Array(16)); const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const base = await webcrypto.subtle.importKey('raw', te.encode(passphrase.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+  const key = await webcrypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const ct = new Uint8Array(await webcrypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: te.encode(aad), tagLength: 128 }, key, te.encode(JSON.stringify(obj))));
+  const b64 = (u) => Buffer.from(u).toString('base64');
+  return { v: 1, kdf: 'PBKDF2-SHA256', iter, alg: 'AES-GCM-256', aad, salt: b64(salt), iv: b64(iv), ct: b64(ct) };
+}
+
+export async function buildSite({ site = process.env.E2E_SITE || join(tmpdir(), 'shopsmartr-e2e', 'site') } = {}) {
+const SITE = resolve(site);
+if (!SITE.includes('shopsmartr-e2e') && !process.env.E2E_SITE) throw new Error('refusing to clean an unexpected folder');
+rmSync(SITE, { recursive: true, force: true });
+mkdirSync(SITE, { recursive: true });
+for (const f of ['index.html', 'style.css', 'tokens.css', 'manifest.webmanifest', 'favicon.ico', 'src', 'fonts', 'icons']) if (existsSync(join(REPO, f))) cpSync(join(REPO, f), join(SITE, f), { recursive: true });
+mkdirSync(join(SITE, 'data'), { recursive: true });
+for (const f of ['stores.json', 'zips.json']) cpSync(join(REPO, 'data', f), join(SITE, 'data', f));   // static directories only; the real encrypted feeds are never copied
+const PASS = `throwaway-${randomBytes(9).toString('hex')}`;
+const AIS = {
+  90: { Produce: 500, 'Cheese Shop': 1300, 'Dairy 5': 4400, 'Dairy 6': 5000, 'Aisle 9': 8000 },
+  4: { Floral: 500, 'Aisle A': 700, Produce: 2000, 'Dairy 2': 3200, 'Dairy 3': 3800, 'Aisle 9': 7000 },
+  25: { Produce: 500, 'Cheese Shop': 700, 'Dairy 5': 4400, 'Dairy 6': 5000, 'Aisle 9': 9000 },
+};
+const base = [
+  ['94427', 'Whole Milk', 2.99, { 90: 'Dairy 6', 4: 'Dairy 2', 25: 'Dairy 6' }, 'Dairy', 'gallon'],
+  ['92685', 'Bananas', 0.19, { 90: 'Produce', 4: 'Produce', 25: 'Produce' }, 'Produce', 'lb'],
+  ['55555', 'Brie wedge', 6.49, { 90: 'Cheese Shop', 25: 'Cheese Shop' }, 'Cheese', '8 oz'],   // not at #4
+  ['31111', 'Orange juice', 3.49, { 90: 'Dairy 5', 4: 'Dairy 3', 25: 'Dairy 5' }, 'Dairy', '52 oz'],
+  ['70001', 'Pasta penne', 1.79, { 90: 'Aisle 9', 4: 'Aisle 9', 25: 'Aisle 9' }, 'Grocery', '16 oz'],
+  ['70002', 'Roses', 9.99, { 4: 'Floral' }, 'Produce & Floral', 'bunch'],
+];
+const mk = (store) => ({ schema: 'shopsmartr.prices/2', asOf: '2026-12-01T12:00:00Z',
+  stores: [{ chain: 'wegmans', storeId: String(store), name: `Wegmans #${store}`, aisleOrder: AIS[store] }],
+  items: base.filter((b) => b[3][store]).map(([sku, name, price, aisles, department, size]) => ({ chain: 'wegmans', storeId: String(store), sku, name: `${name}`, price: store === 4 && sku === '94427' ? 3.09 : price, aisle: aisles[store], department, size, unit: 'ea', unitPriceText: null, soldByWeight: false, onSale: false })) });
+for (const [store, file] of [[90, 'prices.enc'], [4, 'prices-4.enc'], [25, 'prices-25.enc']]) {
+  writeFileSync(`${SITE}/data/${file}`, JSON.stringify(await encryptV1(mk(store), PASS)));
+}
+const entry = (id, file) => ({ key: `wegmans:${id}`, storeId: String(id), file, updated: '2026-12-01T12:00Z', itemCount: 5, complete: true, envelope: 1 });
+writeFileSync(`${SITE}/data/prices.json`, JSON.stringify({ schema: 'shopsmartr.pricefeed/1', available: true, file: 'prices.enc', updated: '2026-12-01T12:00Z', dataSchema: 'shopsmartr.prices/2', envelope: 1, itemCount: 5, complete: true, stores: [entry(90, 'prices.enc'), entry(4, 'prices-4.enc'), entry(25, 'prices-25.enc')] }));
+writeFileSync(`${SITE}/data/prices-single.json`, JSON.stringify({ schema: 'shopsmartr.pricefeed/1', available: true, file: 'prices.enc', updated: '2026-12-01T12:00Z', dataSchema: 'shopsmartr.prices/2', envelope: 1, itemCount: 5, complete: true }));
+writeFileSync(`${SITE}/data/recipes.json`, JSON.stringify({ schema: 'shopsmartr.recipefeed/1', available: false }));
+return { site: SITE, pass: PASS };
+}
+if (import.meta.url === pathToFileURL(process.argv[1]).href) { const r = await buildSite(); console.log(`fake site ready in ${r.site}`); }
