@@ -2,7 +2,8 @@
 // update the Content-Security-Policy meta). test/v026.test.mjs fails when they don't match.
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 export function inlineScriptHashes(html) {
   return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1], 'utf8').digest('base64')}'`);
 }
-if (import.meta.url === `file://${process.argv[1]}`) console.log(inlineScriptHashes(readFileSync(new URL('../index.html', import.meta.url), 'utf8')).join(' '));
+if (import.meta.url === pathToFileURL(process.argv[1]).href) console.log(inlineScriptHashes(readFileSync(new URL('../index.html', import.meta.url), 'utf8')).join(' '));
