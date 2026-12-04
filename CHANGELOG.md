@@ -15,7 +15,9 @@ Scan a barcode to add it to the list. Everything runs on the device; the camera 
   - Looks like a line you have, such as a typed "milk" for Wegmans Whole Milk, or 1% Milk when you scan Whole Milk: asks
     **"Replace 'milk' with 'Wegmans Vitamin D Whole Milk'?"** with **Replace** / **Add separately**. Replace keeps the quantity,
     notes and place in the list, and the toast has Undo. Unrelated items never ask (tests cover "butter" vs Peanut Butter,
-    "cream" vs Ice Cream, "milk" vs Almond Milk or a Milk Chocolate bar, "chips" vs Chocolate Chip Cookies and others).
+    "cream" vs Ice Cream, "bread" vs Banana Bread or Pumpkin Bread, "cake" vs Carrot Cake, "milk" vs Almond Milk or a
+    Milk Chocolate bar, "chips" vs Chocolate Chip Cookies and others). Variety of the same food still matches
+    ("milk" vs Whole Milk, "bread" vs Sandwich Bread or Italian Bread, "cream" vs Heavy Cream).
   - Otherwise it is added, priced, like picking it from the Shop tab.
   - Sold at another of the three stores but not this one: added with the red **"Not sold at <store>"** flag, like a store switch.
   - Not in any store file: **"Not in Wegmans' online catalog"**, with **Type a name** (the normal add-item box).
@@ -38,10 +40,20 @@ Scan a barcode to add it to the list. Everything runs on the device; the camera 
 - No new saved fields: scanned lines are ordinary priced or "Not sold at" lines. Storage stays `shopsmartr:v1`, a v0.2.6 save loads
   unchanged, and Save list / Restore are unchanged.
 
+### Fixed
+- **M12:** the camera (and the torch) now stop when the app is backgrounded (`visibilitychange` / `pagehide`) or the hash
+  route changes, not only when the scan sheet is closed. Tracks are ended (`readyState` is `ended`), the sheet is closed, and
+  a later Scan starts a fresh camera. Leave-listeners are bound once and removed when the camera stops, so they don't stack.
+- **L61:** scanning Banana Bread no longer offers to replace a typed "bread" line. A word in front of the product's name
+  (Banana Bread, Pumpkin Bread, Carrot Cake) means a different item, the same way Peanut Butter is not butter; variety words
+  still match (Whole Milk, Sandwich Bread, Brown Eggs).
+
 ### Tests
 - test/v040.test.mjs: code normalization and check digits, UPC-E layouts, weighted labels, all three feed shapes, the lazy index, the
-  vendored decoder on drawn barcodes, the native-reader choice, replace-prompt positives and negatives, line picking, other-store
-  lookup, old saves, the UI rules and the exact CSP. `tools/e2e/scan.mjs` drives Chrome with a fake camera showing generated barcodes.
+  vendored decoder on drawn barcodes, the native-reader choice, replace-prompt positives and negatives (including Banana Bread / L61),
+  line picking, other-store lookup, old saves, the UI rules and the exact CSP, camera release (torch off, tracks ended) and
+  leave-listeners that unsubscribe. `tools/e2e/scan.mjs` drives Chrome with a fake camera showing generated barcodes, and
+  asserts tracks end after a hash change and after a simulated `visibilitychange` (hidden).
 
 ## [0.3.0-alpha] - 2026-12-02 (alpha)
 

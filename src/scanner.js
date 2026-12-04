@@ -46,6 +46,36 @@ export function toGray(rgba, n) {
   return g;
 }
 
+/** Turns the torch off (best-effort) and ends every media track. */
+export function releaseCamera(stream, video) {
+  for (const t of stream?.getTracks?.() ?? []) {
+    try {
+      const caps = t.getCapabilities?.();
+      // Only ask for torch-off when the camera has one (or when capabilities are unknown). Always
+      // swallow a rejected promise: a fake camera throws OverconstrainedError, which is not a crash.
+      if (!caps || caps.torch) {
+        const p = t.applyConstraints?.({ advanced: [{ torch: false }] });
+        if (p && typeof p.then === 'function') p.catch(() => {});
+      }
+    } catch { /* torch isn't offered, or the track is already ending */ }
+    try { t.stop(); } catch { /* already ended */ }
+  }
+  if (video) video.srcObject = null;
+}
+
+/**
+ * Calls `stop` when the page is hidden or being unloaded. Returns a function that removes the listeners
+ * (so starting the camera twice doesn't stack them).
+ */
+export function watchPageLeave(stop, target = globalThis) {
+  const doc = target.document ?? target;
+  const win = target.defaultView ?? target.window ?? target;
+  const onVis = () => { if (doc.hidden) stop(); };
+  doc.addEventListener('visibilitychange', onVis);
+  win.addEventListener('pagehide', stop);
+  return () => { doc.removeEventListener('visibilitychange', onVis); win.removeEventListener('pagehide', stop); };
+}
+
 /** Error text for a failed camera start. */
 export function cameraError(err) {
   const n = err?.name ?? '';
@@ -71,7 +101,7 @@ export async function startScanner(video, { onCode, detector, pace = 110 } = {})
   const zxr = native ? null : await zxingReader();
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  let stopped = false; let timer = 0; let last = ''; let lastCount = 0;
+  let stopped = false; let timer = 0; let last = ''; let lastCount = 0; let unwatch = null;
   const found = (text, format) => {
     const g = normalizeScan(text, format);
     if (!g) return false;
@@ -106,9 +136,10 @@ export async function startScanner(video, { onCode, detector, pace = 110 } = {})
   function stop() {
     if (stopped) return;
     stopped = true; clearTimeout(timer);
-    for (const t of stream.getTracks()) t.stop();
-    video.srcObject = null;
+    unwatch?.(); unwatch = null;
+    releaseCamera(stream, video);
   }
+  unwatch = watchPageLeave(stop);
   timer = setTimeout(tick, pace);
   return {
     stop,

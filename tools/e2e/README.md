@@ -53,4 +53,6 @@ It prints `PASS`/`FAIL` lines and exits 1 if anything fails:
   quantity, notes and place, Undo puts it back; a product sold only at another store is added "Not sold at"; an unknown code shows
   "Not in Wegmans' online catalog" and Type a name focuses the add box; a UPC-E label finds the UPC-A item; at phone width the Scan pill
   sits left of "Add item", a faked `BarcodeDetector` (Android path) is used, and a product's second code finds it; after switching to
-  Fairport Rd. a scanned Brie bumps its "Not sold at" line.
+  Fairport Rd. a scanned Brie bumps its "Not sold at" line; with a blank (no-barcode) camera, a hash change
+  and a simulated `visibilitychange` (hidden) both end the MediaStream track (`readyState` is `ended`), close
+  the scan sheet, and let Scan reopen with a fresh live track.

@@ -8,7 +8,7 @@ import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, extname, normalize, resolve as resolvePath } from 'node:path';
 import { REPO, buildSite, CODES } from './build-site.mjs';
-import { barcodeY4M } from './barcode-video.mjs';
+import { barcodeY4M, blankY4M } from './barcode-video.mjs';
 
 const require = createRequire(join(resolvePath(process.env.E2E_PLAYWRIGHT_DIR || process.cwd()), 'x.js'));
 let chromium;
@@ -32,8 +32,8 @@ let fails = 0;
 const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); if (!c) fails++; };
 
 /** Opens the app in Chrome whose (fake) camera shows `code`; `native` fakes a BarcodeDetector instead. */
-async function open(code, type = 'upca', { width = 1100, height = 900, native = null } = {}) {
-  const video = barcodeY4M(join(TMP, `${code}.y4m`), code, type);
+async function open(code, type = 'upca', { width = 1100, height = 900, native = null, blank = false } = {}) {
+  const video = blank ? blankY4M(join(TMP, 'blank.y4m')) : barcodeY4M(join(TMP, `${code}.y4m`), code, type);
   const ctx = await chromium.launchPersistentContext(PROFILE, {
     ...(process.env.E2E_CHROME ? { executablePath: process.env.E2E_CHROME } : {}),
     args: ['--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-video-capture=${video}`],
@@ -61,6 +61,17 @@ async function scan(page, button = '#scan-btn') {
   await page.waitForFunction(() => !document.getElementById('scan-sheet').open, null, { timeout: 15000 });
 }
 const upc = (g) => g.slice(2);   // the 12 digits printed under a UPC-A
+async function liveScan(page, button = '#scan-btn') {
+  await page.click(button);
+  await page.waitForSelector('#scan-sheet[open]');
+  await page.waitForFunction(() => {
+    const t = document.getElementById('scan-video')?.srcObject?.getVideoTracks?.()[0];
+    if (!t || t.readyState !== 'live') return false;
+    window.__scanTrack = t;
+    return true;
+  }, null, { timeout: 15000 });
+}
+const trackState = (page) => page.evaluate(() => window.__scanTrack?.readyState ?? null);
 
 // ---------- 1. locked ----------
 {
@@ -177,6 +188,43 @@ const upc = (g) => g.slice(2);   // the 12 digits printed under a UPC-A
   ok((await list(page)).length === n, '8: no duplicate line');
   await page.screenshot({ path: join(TMP, 'desktop.png') });
   ok(errors.length === 0, `8: no console errors ${errors.join('|')}`);
+  await ctx.close();
+}
+// ---------- 9. M12: a hash change ends the camera track and closes the sheet; Scan can reopen ----------
+{
+  const { ctx, page, errors } = await open(upc(CODES.milk), 'upca', { blank: true });
+  await page.goto(URL_ + '#list'); await page.waitForSelector('#scan-btn:not([hidden])');
+  await liveScan(page);
+  ok((await trackState(page)) === 'live', '9: camera track is live while the sheet is open');
+  await page.evaluate(() => { location.hash = '#shop'; });
+  await page.waitForFunction(() => window.__scanTrack.readyState === 'ended' && !document.getElementById('scan-sheet').open, null, { timeout: 8000 });
+  ok((await trackState(page)) === 'ended', '9: hashchange ends the camera track (readyState ended)');
+  ok(!(await page.$eval('#scan-sheet', (d) => d.open)), '9: scan sheet closed after hashchange');
+  await page.evaluate(() => { location.hash = '#list'; });
+  await page.waitForSelector('#scan-btn:not([hidden])');
+  await liveScan(page);
+  ok((await trackState(page)) === 'live', '9: reopening Scan after a hash change starts a fresh live track');
+  ok(errors.length === 0, `9: no console errors ${errors.join('|')}`);
+  await ctx.close();
+}
+// ---------- 10. M12: a hidden document ends the camera track; Scan can reopen ----------
+{
+  const { ctx, page, errors } = await open(upc(CODES.milk), 'upca', { blank: true });
+  await page.goto(URL_ + '#list'); await page.waitForSelector('#scan-btn:not([hidden])');
+  await liveScan(page);
+  ok((await trackState(page)) === 'live', '10: camera track is live while the sheet is open');
+  await page.evaluate(() => {
+    window.__hidden = true;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(() => window.__scanTrack.readyState === 'ended' && !document.getElementById('scan-sheet').open, null, { timeout: 8000 });
+  ok((await trackState(page)) === 'ended', '10: visibility hidden ends the camera track (readyState ended)');
+  ok(!(await page.$eval('#scan-sheet', (d) => d.open)), '10: scan sheet closed after hide');
+  await page.evaluate(() => { window.__hidden = false; delete document.hidden; });
+  await liveScan(page);
+  ok((await trackState(page)) === 'live', '10: reopening Scan after hide starts a fresh live track');
+  ok(errors.length === 0, `10: no console errors ${errors.join('|')}`);
   await ctx.close();
 }
 server.close();

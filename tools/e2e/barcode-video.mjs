@@ -15,3 +15,11 @@ export function barcodeY4M(file, code, type = 'upca', { width = 640, height = 48
   writeFileSync(file, Buffer.concat([Buffer.from(`YUV4MPEG2 W${width} H${height} F10:1 Ip A1:1 C420jpeg\nFRAME\n`), Y, C, C]));
   return file;
 }
+
+/** A plain grey frame with no barcode, so the scanner stays open until the test closes it. */
+export function blankY4M(file, { width = 640, height = 480 } = {}) {
+  const Y = Buffer.alloc(width * height, 120);
+  const C = Buffer.alloc((width / 2) * (height / 2), 128);
+  writeFileSync(file, Buffer.concat([Buffer.from(`YUV4MPEG2 W${width} H${height} F10:1 Ip A1:1 C420jpeg\nFRAME\n`), Y, C, C]));
+  return file;
+}

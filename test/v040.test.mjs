@@ -8,7 +8,7 @@ import * as S from '../src/storage.js';
 import * as B from '../src/backup.js';
 import * as Scan from '../src/scan.js';
 import * as Z from '../src/vendor/zxing-upcean.js';
-import { toGray, cameraError, nativeDetector } from '../src/scanner.js';
+import { toGray, cameraError, nativeDetector, releaseCamera, watchPageLeave } from '../src/scanner.js';
 import { render } from './helpers/barcode.mjs';
 import { VERSION } from '../src/version.js';
 
@@ -133,13 +133,17 @@ test('replace prompt: typed lines match what they name, and unrelated items neve
   const yes = [['milk', P('Wegmans Vitamin D Whole Milk', 'Milk')], ['bananas', P('Bananas, Sold by the Each', 'Bananas', 'Produce')],
     ['banana', P('Bananas, Sold by the Each', 'Bananas', 'Produce')], ['cheddar cheese', P('Wegmans Sharp Cheddar Shredded Cheese', 'Shredded Cheese')],
     ['peanut butter', P('Wegmans Creamy Peanut Butter', 'Peanut Butter', 'Grocery')], ['gallon milk', P('Wegmans 1% Low Fat Milk', 'Milk')],
-    ['eggs', P('Wegmans Large Brown Eggs', 'Eggs')], ['chips', P('Wegmans BBQ Potato Chips', 'Potato Chips', 'Grocery')], ['berries', P('Wegmans Mixed Berry Medley', 'Berries', 'Produce')]];
+    ['eggs', P('Wegmans Large Brown Eggs', 'Eggs')], ['chips', P('Wegmans BBQ Potato Chips', 'Potato Chips', 'Grocery')], ['berries', P('Wegmans Mixed Berry Medley', 'Berries', 'Produce')],
+    ['bread', P('Wegmans Sandwich Bread', 'Bread', 'Bakery')], ['bread', P('Wegmans Italian Bread', 'Bread', 'Bakery')],
+    ['cream', P('Wegmans Heavy Cream', 'Cream')], ['banana bread', P('Wegmans Banana Bread', 'Bread', 'Bakery')]];
   for (const [l, p] of yes) assert.equal(Scan.typedLineMatches({ name: l }, p), true, `${l} ~ ${p.name}`);
   const no = [['apple', P('Wegmans Apple Juice', 'Juice', 'Grocery')], ['chips', P('Wegmans Chocolate Chip Cookies', 'Cookies', 'Bakery')],
     ['butter', P('Wegmans Creamy Peanut Butter', 'Peanut Butter', 'Grocery')], ['milk', P('Milk Chocolate Bar', 'Candy', 'Grocery')],
     ['eggs', P('Wegmans Egg Noodles', 'Pasta', 'Grocery')], ['cream', P('Wegmans Vanilla Ice Cream', 'Ice Cream', 'Frozen')],
     ['milk', P('Wegmans Almond Milk', 'Milk Alternatives')], ['birthday candles', P('Wegmans Vitamin D Whole Milk', 'Milk')],
-    ['bread', P('Wegmans Italian Bread Crumbs', 'Bread Crumbs', 'Grocery')], ['cheese', P('Wegmans Cream Cheese', 'Cream Cheese')],
+    ['bread', P('Wegmans Italian Bread Crumbs', 'Bread Crumbs', 'Grocery')], ['bread', P('Wegmans Banana Bread', 'Bread', 'Bakery')],
+    ['bread', P('Wegmans Pumpkin Bread', 'Bread', 'Bakery')], ['cake', P('Wegmans Carrot Cake', 'Cakes', 'Bakery')],
+    ['cheese', P('Wegmans Cream Cheese', 'Cream Cheese')],
     ['paper plates', P('Wegmans Paper Towels', 'Paper Towels', 'Household')], ['milk', P('Wegmans Large Brown Eggs', 'Eggs')],
     ['orange juice', P('Wegmans Orange Marmalade', 'Jams', 'Grocery')], ['', P('Milk', 'Milk')], ['2', P('Milk', 'Milk')]];
   for (const [l, p] of no) assert.equal(Scan.typedLineMatches({ name: l }, p), false, `${l} !~ ${p.name}`);
@@ -213,4 +217,70 @@ test('Scan UI: one Scan button by Add (desktop) and one beside Add item (phone);
   assert.doesNotMatch(csp, /wasm-unsafe-eval|unsafe-eval/, 'CSP: no wasm, no eval');
   assert.match(csp, /worker-src 'self'; manifest-src/, 'CSP: no blob workers');
   assert.equal(csp, "default-src 'self'; script-src 'self' 'sha256-06qbX/Zv2aDkgWBGgndVEBg8q/SCqI4HwrUdFMgq1Ls=' 'sha256-9qxW81StKZumPLf9BKkJyJlwEvDhbYnIcHb+1j26bk8=' 'sha256-jb5raWqqftkHAjFDFUk/eOuRPpS0k0z+XJycEzKW+qQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.wegmans.com; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'", 'CSP exactly as in 0.3.0');
+});
+
+test('M12: releaseCamera turns the torch off and ends every track', async () => {
+  const states = [];
+  const track = {
+    getCapabilities: () => ({ torch: true }),
+    applyConstraints: async (c) => { states.push(['torch', c.advanced[0].torch]); },
+    stop: () => { states.push(['stop']); },
+  };
+  const stream = { getTracks: () => [track] };
+  const video = { srcObject: stream };
+  releaseCamera(stream, video);
+  await Promise.resolve();   // allow the fire-and-forget applyConstraints to run
+  assert.deepEqual(states[0], ['torch', false], 'torch off first');
+  assert.deepEqual(states[1], ['stop']);
+  assert.equal(video.srcObject, null);
+  releaseCamera(stream, video);   // a second call must not throw
+  const quiet = [];
+  const noTorch = { getCapabilities: () => ({}), applyConstraints: async () => { quiet.push('called'); }, stop: () => {} };
+  releaseCamera({ getTracks: () => [noTorch] }, {});
+  await Promise.resolve();
+  assert.deepEqual(quiet, [], 'no applyConstraints when the camera has no torch (avoids OverconstrainedError)');
+});
+
+test('M12: watchPageLeave stops on hidden / pagehide, not when visible, and unsubscribe does not leak', () => {
+  const vis = []; const hide = [];
+  const listeners = { document: {}, window: {} };
+  const target = {
+    document: {
+      hidden: false,
+      addEventListener: (t, fn) => { listeners.document[t] = fn; vis.push('add'); },
+      removeEventListener: (t, fn) => { if (listeners.document[t] === fn) delete listeners.document[t]; vis.push('remove'); },
+    },
+    window: {
+      addEventListener: (t, fn) => { listeners.window[t] = fn; hide.push('add'); },
+      removeEventListener: (t, fn) => { if (listeners.window[t] === fn) delete listeners.window[t]; hide.push('remove'); },
+    },
+  };
+  let n = 0;
+  const un = watchPageLeave(() => { n += 1; }, target);
+  target.document.hidden = false; listeners.document.visibilitychange();
+  assert.equal(n, 0, 'visible does not stop');
+  target.document.hidden = true; listeners.document.visibilitychange();
+  assert.equal(n, 1, 'hidden stops');
+  listeners.window.pagehide();
+  assert.equal(n, 2, 'pagehide stops');
+  un();
+  assert.deepEqual(vis, ['add', 'remove']);
+  assert.deepEqual(hide, ['add', 'remove']);
+  target.document.hidden = true; listeners.document.visibilitychange?.();
+  listeners.window.pagehide?.();
+  assert.equal(n, 2, 'after unsubscribe, events do not stop again');
+});
+
+test('M12: the app closes the scan sheet on visibilitychange, pagehide and hash change; listeners are bound once', () => {
+  const app = read('src/app.js');
+  assert.match(app, /function abandonScan\(/);
+  assert.match(app, /abandonScan\(\);\s+\/\/ M12/);
+  assert.match(app, /document\.addEventListener\('visibilitychange', \(\) => \{ if \(document\.hidden\) abandonScan\(\); \}\);/);
+  assert.match(app, /window\.addEventListener\('pagehide', abandonScan\);/);
+  assert.equal([...app.matchAll(/addEventListener\('visibilitychange'/g)].length, 1, 'visibility listener bound once in the app');
+  assert.equal([...app.matchAll(/addEventListener\('pagehide'/g)].length, 1, 'pagehide listener bound once in the app');
+  const scan = read('src/scanner.js');
+  assert.match(scan, /releaseCamera\(stream, video\)/);
+  assert.match(scan, /unwatch = watchPageLeave\(stop\)/);
+  assert.match(scan, /unwatch\?\.\(\); unwatch = null/);
 });

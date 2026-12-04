@@ -1234,6 +1234,7 @@ function route() {
   if (screen === 'recipes') rxApi?.show(hash.slice(want.length + 1));
   closeMenu();
   closeSuggest();
+  abandonScan();   // M12: drop the camera when the hash route changes, not only when the sheet is closed
   // L49: an old #ads link opens the Weekly ads sheet over Shop (or the list when Shop is hidden),
   // then the address bar is rewritten to the screen shown, so bookmarks and reloads stop saying #ads.
   if (hash.split('/')[0] === 'ads') {
@@ -1774,7 +1775,19 @@ const elsewhere = new Map();   // store key -> compact UPC lookup of another sto
 const isDesk = () => matchMedia('(min-width: 768px)').matches;
 
 function scanHint(text, kind = '') { UI.setStatus(el('scan-hint'), text, kind); }
-function stopScanner() { try { scanner?.stop(); } catch { /* already stopped */ } scanner = null; el('scan-torch').hidden = true; }
+function stopScanner() {
+  try { scanner?.stop(); } catch { /* already stopped */ }
+  scanner = null;
+  const torch = el('scan-torch');
+  if (torch) { torch.hidden = true; torch.setAttribute('aria-pressed', 'false'); }
+}
+
+/** Close the scan sheet and end the camera (torch off, tracks stopped) so a later Scan starts clean. */
+function abandonScan() {
+  const dlg = el('scan-sheet');
+  if (dlg?.open) dlg.close();   // the close listener calls stopScanner
+  else stopScanner();
+}
 
 async function openScan() {
   if (scanBusy) return;
@@ -1906,6 +1919,10 @@ function bindScan() {
   const fit = () => { if (fab.offsetWidth) document.body.style.setProperty('--fab-add-w', `${fab.offsetWidth}px`); };
   try { new ResizeObserver(fit).observe(fab); } catch { /* old browser: the CSS fallback width is used */ }
   fit();
+  // Bound once (not per open) so the listeners can't stack. startScanner also watches these and
+  // unsubscribes in stop(); the app's job is to close the sheet and reset the button state.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) abandonScan(); });
+  window.addEventListener('pagehide', abandonScan);
 }
 
 async function initPrices() {
