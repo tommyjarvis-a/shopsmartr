@@ -2,6 +2,21 @@
 
 All notable changes to Happy Wife Helper (formerly ShopSmartR; the repo keeps the shopsmartr name). This project is in **alpha**; data and UI may change.
 
+## [0.4.3-alpha] - 2026-12-04 (alpha)
+
+Polish from Tester's 0.4.1 and 0.4.2 gates (L63–L67) and the orange catalog wording. No new buttons, icons or panels; the CSP, the saved list (`shopsmartr:v1`) and Save list / Restore are unchanged.
+
+### Fixed
+- **L63.** Scanning a product that resembles a *checked* typed or priced line now asks "Replace …?" (an open similar line is still preferred). Replace unchecks the line and keeps its quantity, notes and place; Undo puts the old (checked) line back. Add separately still adds a new priced line.
+- **L64.** After a scan unchecks a line, later exact scans of the same line keep an Undo that restores the original checked quantity, not just the last bump. A scan of a different line, or Undo itself, clears that.
+- **L65.** Matching no longer offers Apple Sauce for "sauce" or Popcorn Chicken for "chicken". It does offer Sour Cream / Whipped Cream for "cream", Cottage Cheese for "cheese", Whipped Butter for "butter", Linguine for "linguine" (even when the category is "Pasta"), and Coca-Cola for "cola" (even when the category is "Soda"). Garlic Salt is not offered for "salt". Juice still matches Apple Juice; Banana Bread is still not bread; Ice Cream is still not cream.
+- **L66.** When a green lock is lost to a different or unknown code, the hint (also the screen-reader text) updates at once. It no longer keeps saying "Found <name>" while the guide is orange. Repeats of the same orange message are still quieted for 5 seconds.
+- **L67.** Enter or Space while the guide is green accepts the scan now, and does not activate Close (which would drop the lock and add nothing). Keyboard and switch users no longer have to wait for the 3-second auto-accept. Close still works as usual when the guide is not green.
+- **Orange wording.** An unknown code now says "Not in the online catalog. Close and type a name" — it does not name a store, and it no longer says "try again" (rescanning cannot invent a catalog row).
+
+### Tests
+- test/v043.test.mjs: L63–L67 and the new orange wording, plus the L61/L62 cases that must still hold. `tools/e2e/scan.mjs`: a checked "pasta" line gets the Replace question; two exact scans after an uncheck still Undo to the original checked quantity; the hint updates as soon as green drops to orange; Enter while green accepts at once.
+
 ## [0.4.2-alpha] - 2026-12-04 (alpha)
 
 A quieter, more accurate scanner. No new buttons, icons or panels; the CSP, the saved list (`shopsmartr:v1`) and Save list / Restore are unchanged.

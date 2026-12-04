@@ -50,8 +50,8 @@ It prints `PASS`/`FAIL` lines and exits 1 if anything fails:
   unless `E2E_KEEP=1`; the phone/desktop screenshots stay there).
 - Checks: locked → "Unlock prices to scan"; a UPC-A of a product on the list bumps it with no question; no Light button on a camera
   without a torch; the camera is released after a read; a typed "pasta" line asks "Replace 'pasta' with 'Pasta penne'?", Replace keeps
-  quantity, notes and place, Undo puts it back; a product sold only at another store is added "Not sold at"; an unknown code shows
-  "Not in Wegmans' online catalog" and Type a name focuses the add box; a UPC-E label finds the UPC-A item; at phone width the Scan pill
+  quantity, notes and place, Undo puts it back; a product sold only at another store is added "Not sold at"; an unknown code stays orange with
+  "Not in the online catalog. Close and type a name", and nothing is added; a UPC-E label finds the UPC-A item; at phone width the Scan pill
   sits left of "Add item", a faked `BarcodeDetector` (Android path) is used, and a product's second code finds it; after switching to
   Fairport Rd. a scanned Brie bumps its "Not sold at" line; with a blank (no-barcode) camera, a hash change
   and a simulated `visibilitychange` (hidden) both end the MediaStream track (`readyState` is `ended`), close
@@ -61,6 +61,14 @@ It prints `PASS`/`FAIL` lines and exits 1 if anything fails:
 ### v0.4.2
 - The scan sheet now stays open until the green guide is tapped or about 3 s pass; checks: the guide turns green with "Found <name>",
   it is still open 2 s later, a tap on the camera view accepts at once, and one `vibrate(50)` plus one ding oscillator per lock
-  (spied in the page). An unknown code goes orange ("Not in Wegmans' online catalog, try again"), stays open, adds nothing, and Close
+  (spied in the page). An unknown code goes orange ("Not in the online catalog. Close and type a name"), stays open, adds nothing, and Close
   ends the track. Recent scans show in the empty add box (desktop) and the add sheet's Item field (phone), newest first, without
   codes the open store doesn't sell, and not on Shop search.
+
+### v0.4.3
+- L63: a checked typed "pasta" line still gets "Replace 'pasta' with 'Pasta penne'?", Replace unchecks it, Undo puts the checked line back.
+- L64: two exact scans of a checked milk line (qty 2 → 3 → 4) still offer Undo that restores checked qty 2.
+- L66: after a green "Found Whole Milk", switching the fake BarcodeDetector to an unknown code turns the guide orange and updates the hint at once (no stale "Found").
+- L67: Enter while green accepts at once and adds/bumps the item (Close is not activated).
+- The unknown-code hint no longer names a store or says "try again".
+

@@ -171,7 +171,7 @@ test('similarLine / sameProductLine pick the right line (open lines; typed befor
   assert.equal(Scan.similarLine(items2, whole, productOf)?.id, 'c', 'typed "milk" first');
   assert.equal(Scan.similarLine(items2.filter((x) => x.id !== 'c'), whole, productOf)?.id, 'b', 'then the other milk');
   const eggs = C.getItem(cat, C.skuIndex(cat, 'wegmans:90').get('55474'));
-  assert.equal(Scan.similarLine(items2, eggs, productOf), null, 'a checked typed line is not offered');
+  assert.equal(Scan.similarLine(items2, eggs, productOf)?.id, 'd', 'L63: a checked typed line is offered when no open similar line exists');
   const chips = C.getItem(cat, C.skuIndex(cat, 'wegmans:90').get('52232'));
   assert.equal(Scan.similarLine(items2, chips, productOf), null, 'nothing like chips');
   assert.equal(Scan.sameProductLine(items2, { sku: '93992', chain: 'wegmans', storeNo: '90', storeKey: 'wegmans:90' })?.id, 'b');
@@ -211,7 +211,7 @@ test('Scan UI: one Scan button by Add (desktop) and one beside Add item (phone);
   assert.match(sheet, /id="scan-torch"[^>]*hidden/);
   assert.doesNotMatch(html.replace(sheet, ''), /scan-torch/);
   assert.equal(Scan.SCAN_LOCKED, 'Unlock prices to scan');
-  assert.equal(Scan.UNKNOWN_CODE, 'Not in Wegmans\' online catalog');
+  assert.equal(Scan.UNKNOWN_CODE, 'Not in the online catalog');
   const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
   assert.match(csp, /script-src 'self' /); assert.match(csp, /worker-src 'self';/);
   assert.doesNotMatch(csp, /wasm-unsafe-eval|unsafe-eval/, 'CSP: no wasm, no eval');

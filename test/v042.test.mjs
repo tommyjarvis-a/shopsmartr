@@ -12,8 +12,8 @@ const A = (b11) => `${b11}${Scan.checkDigit(b11)}`;
 const MILK = A('07789094427'); const EGGS = A('07789055474'); const UNKNOWN = A('01234567890');
 const G = (u) => `00${u}`;
 
-test('version 0.4.2-alpha in version.js, package.json and the CHANGELOG (alpha)', () => {
-  assert.equal(VERSION, '0.4.2-alpha');
+test('version 0.4.x-alpha in version.js, package.json and a 0.4.2-alpha CHANGELOG section (or later)', () => {
+  assert.match(VERSION, /^0\.4\.\d+-alpha(\.\d+)?$/);   // exact version is checked in v043.test.mjs
   assert.equal(JSON.parse(read('package.json')).version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.4\.2-alpha\] - \d{4}-\d{2}-\d{2} \(alpha\)/);
 });
@@ -63,12 +63,12 @@ test('states: red at start; one read stays red; the same code twice + found -> g
   assert.deepEqual(locks, [G(MILK)], 'lock feedback once per lock');
 });
 
-test('states: frames that disagree -> orange "Hold steady"; unknown code -> orange "Not in Wegmans\' online catalog, try again"; stays open', () => {
+test('states: frames that disagree -> orange "Hold steady"; unknown code -> orange catalog hint; stays open', () => {
   const { s, accepts, c } = session();
   s.frame(rd(MILK)); s.frame(rd(EGGS));
   assert.equal(s.state, 'orange'); assert.equal(s.hint, Scan.STEADY_HINT);
   s.frame(rd(UNKNOWN)); s.frame(rd(UNKNOWN));
-  assert.equal(s.state, 'orange'); assert.equal(s.hint, "Not in Wegmans' online catalog, try again");
+  assert.equal(s.state, 'orange'); assert.equal(s.hint, Scan.notInCatalogHint());
   for (let i = 0; i < 40; i += 1) { s.frame(rd(UNKNOWN)); c.advance(110); }
   assert.equal(s.state, 'orange'); assert.equal(accepts.length, 0, 'never accepted'); assert.equal(s.stopped, false);
 });
@@ -95,7 +95,7 @@ test('orange hint is deduped with a cooldown (no repeat announcement)', () => {
   assert.equal(states.filter(notIn).length, 1);
   c.advance(6000);
   s.frame(rd(UNKNOWN)); s.frame(rd(UNKNOWN));
-  assert.equal(s.hint, "Not in Wegmans' online catalog, try again", 'after the cooldown it may show again');
+  assert.equal(s.hint, Scan.notInCatalogHint(), 'after the cooldown it may show again');
 });
 
 test('accept: auto after ~3 s exactly once; tap accepts now; the session stops and clears its timers', () => {

@@ -114,7 +114,11 @@ const words = (s) => tokenize(s).filter((t) => t.length >= 3 && !STOP.has(t) && 
 // on this list (brands, "lactose free", "extra large", "vegetable", "orange") do not, by themselves, reject.
 // A typed line that also contains the prefix ("banana bread", "peanut butter") still matches.
 const FOOD_MOD = new Set(('banana pumpkin zucchini carrot peanut almond cashew hazelnut pistachio sunflower '
-  + 'oat soy coconut rice ice sour whipped cream chocolate cookie cottage corn goat').split(' '));
+  + 'oat soy coconut rice ice cream chocolate cookie corn goat garlic popcorn').split(' '));
+// Flavours that change some foods (Apple Sauce is not sauce, Popcorn Chicken is already in FOOD_MOD) but not others:
+// "apple" in front of "juice" is still juice (L62), in front of "sauce" it is not (L65).
+const FLAVOR_MOD = new Set('apple'.split(' '));
+const FLAVOR_OK = new Set('juice'.split(' '));   // a flavour of these is still the same food
 // Aisle-like department/category words: having only these does not mean the catalog category "differs".
 const GENERIC_DEPT = new Set('dairy grocery bakery produce frozen household deli meat seafood pantry beverage beverages drinks snacks floral'.split(' '));
 // singular/plural folding ("banana" ~ "bananas", "berry" ~ "berries")
@@ -122,14 +126,22 @@ const forms = (t) => [t, `${t}s`, `${t}es`, t.endsWith('ies') ? `${t.slice(0, -3
   t.endsWith('es') ? t.slice(0, -2) : null, t.endsWith('s') ? t.slice(0, -1) : null].filter(Boolean);
 const has = (set, t) => forms(t).some((f) => set.has(f));
 const sameWord = (a, b) => forms(a).includes(b) || forms(b).includes(a);
-/** True when a denylist word sits immediately before `head` in `nameW` and `allowed` doesn't also have it. */
-const prefixBlocks = (nameW, head, allowed) => nameW.some((x, i) => i > 0 && sameWord(x, head) && FOOD_MOD.has(nameW[i - 1]) && !has(allowed, nameW[i - 1]));
-/** Catalog category/department is a different kind of food from the typed line (Milk Alternatives vs "milk"). */
+/** A prefix that makes `head` a different food, unless the typed line also has that word. */
+const isFoodMod = (prev, head) => Boolean(prev) && (FOOD_MOD.has(prev) || (FLAVOR_MOD.has(prev) && !FLAVOR_OK.has(head)));
+const prefixBlocks = (nameW, head, allowed) => nameW.some((x, i) => i > 0 && sameWord(x, head) && isFoodMod(nameW[i - 1], x) && !has(allowed, nameW[i - 1]));
+/** The product's own name ends in a line word (Barilla Linguine is linguine even if the category is the parent "Pasta"). */
+function nameHeadsMatch(lineWords, product) {
+  const name = String(product.name ?? '');
+  for (const part of [name, name.split(',')[0], name.split(' - ')[0]]) {
+    const w = words(part);
+    if (w.length && lineWords.some((t) => sameWord(t, w[w.length - 1]))) return true;
+  }
+  return false;
+}
+/** Catalog category is a different kind of food, and the name itself does not say it is the typed food. */
 function categoryDiffers(lineWords, product) {
+  if (nameHeadsMatch(lineWords, product)) return false;
   const catW = words(product.category);
-  const deptW = words(product.department);
-  const specific = [...catW, ...deptW].filter((t) => !GENERIC_DEPT.has(t));
-  if (!specific.length) return false;
   const catHead = catW.length && !GENERIC_DEPT.has(catW[catW.length - 1]) ? catW[catW.length - 1] : null;
   if (!catHead) return false;
   return !lineWords.some((t) => sameWord(t, catHead));
@@ -164,7 +176,7 @@ export function typedLineMatches(line, product) {
   if (categoryDiffers(w, product)) return false;
   const spots = headSpots(product);
   const nameW = words(product.name);
-  return w.some((t) => !prefixBlocks(nameW, t, mine) && spots.some((s) => sameWord(t, s.t) && (!s.prev || !FOOD_MOD.has(s.prev) || has(mine, s.prev))));
+  return w.some((t) => !prefixBlocks(nameW, t, mine) && spots.some((s) => sameWord(t, s.t) && (!s.prev || !isFoodMod(s.prev, s.t) || has(mine, s.prev))));
 }
 
 /**
@@ -189,7 +201,7 @@ export function pricedLineMatches(lineProduct, product) {
 
 /**
  * What scanning a product already on the list does to that line: quantity + 1, and if the line was
- * checked off it is also unchecked. The toast has Undo only in the uncheck case.
+ * checked off it is also unchecked.
  */
 export function scanBump(line, name = line.name) {
   const qty = Math.min(MAX_QTY, Math.round(((line.qty ?? 1) + 1) * 1000) / 1000);
@@ -205,14 +217,29 @@ export function scanBump(line, name = line.name) {
 }
 
 /**
- * The list line a scanned product would replace, or null. Open lines only. A typed (unpriced, unflagged) line is
- * preferred over a priced one. productOfLine(line) -> catalog row of a priced line's SKU, or null.
+ * L64: after an uncheck+bump, later bumps of the same line keep an Undo that restores the original
+ * checked state and quantity (not just the last bump). A bump of a different line, or Undo, clears it.
+ * `prior` is the value this returned last time (or null).
+ */
+export function bumpUndoTarget(line, bump, prior) {
+  if (bump.wasChecked) return { id: line.id, qty: line.qty, checked: true };
+  if (prior && prior.id === line.id) return prior;
+  return null;
+}
+
+/**
+ * The list line a scanned product would replace, or null. Open lines are preferred, then a checked similar
+ * line (L63: scanning Pasta with a checked typed "pasta" asks to replace it and unchecks on Replace).
+ * A typed (unpriced, unflagged) line is preferred over a priced one.
+ * productOfLine(line) -> catalog row of a priced line's SKU, or null.
  */
 export function similarLine(items, product, productOfLine = () => null) {
-  const open = items.filter((it) => !it.checked);
-  const typed = open.find((it) => !it.priced && !it.noMatch && typedLineMatches(it, product));
-  if (typed) return typed;
-  return open.find((it) => it.priced && pricedLineMatches(productOfLine(it), product)) ?? null;
+  const match = (pool) => {
+    const typed = pool.find((it) => !it.priced && !it.noMatch && typedLineMatches(it, product));
+    if (typed) return typed;
+    return pool.find((it) => it.priced && pricedLineMatches(productOfLine(it), product)) ?? null;
+  };
+  return match(items.filter((it) => !it.checked)) ?? match(items.filter((it) => it.checked));
 }
 
 /** The line that already IS this product (same SKU at the same store), preferring an open one. */
@@ -249,13 +276,13 @@ export function compactLookup(cat) {
 }
 
 export const SCAN_LOCKED = 'Unlock prices to scan';
-export const UNKNOWN_CODE = 'Not in Wegmans\' online catalog';
+export const UNKNOWN_CODE = 'Not in the online catalog';
 
 // ---------- v0.4.2: quieter, more accurate scanner ----------
 export const HOLD_HINT = 'Hold the barcode inside the box';
 export const STEADY_HINT = 'Hold steady…';
 export const CHECKING_HINT = 'Checking the other stores…';
-export const notInCatalogHint = (store = 'Wegmans') => `Not in ${store}' online catalog, try again`;
+export const notInCatalogHint = () => 'Not in the online catalog. Close and type a name';
 export const foundHint = (name) => `Found ${name}`;
 export const SCAN_TIMING = { acceptMs: 3000, lostMs: 900, hintCooldownMs: 5000 };
 
@@ -305,8 +332,8 @@ export function createScanSession({ resolve, onState = () => {}, onLock = () => 
     if (dedupe) {
       const t = shown.get(text);
       if (t !== undefined && now() - t < T.hintCooldownMs) return;   // keep the current text: no repeat announcement
-      shown.set(text, now());
     }
+    shown.set(text, now());   // record even when leaving green (L66), so later repeats can still be muted
     hint = text;
   };
   const clearAccept = () => { if (acceptT !== null) { clearTimer(acceptT); acceptT = null; } };
@@ -320,9 +347,14 @@ export function createScanSession({ resolve, onState = () => {}, onLock = () => 
     lostT = setTimer(() => { lostT = null; if (!stopped) { last = null; count = 0; toRed(); } }, T.lostMs);
   }
   function toOrange(text) {
+    // L66: leaving green always updates the hint (never a stale "Found <name>"). Dedupe only
+    // quiets a repeat of the same orange text when coming back from red; a new orange message
+    // (Hold steady → "not in the catalog") is always shown.
+    const fromGreen = state === 'green';
+    const fromRed = state === 'red';
     clearAccept(); green = null;
     const before = hint;
-    setHint(text, { dedupe: true });
+    setHint(text, { dedupe: !fromGreen && fromRed });
     if (state !== 'orange' || hint !== before) { state = 'orange'; emit(); }
   }
   function toGreen(gtin, hit) {

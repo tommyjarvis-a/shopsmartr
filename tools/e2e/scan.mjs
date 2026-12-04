@@ -51,8 +51,16 @@ async function open(code, type = 'upca', { width = 1100, height = 900, native = 
     const RealAC = window.AudioContext;
     if (RealAC) window.AudioContext = class extends RealAC { createOscillator() { window.__osc += 1; return super.createOscillator(); } };
     if (nat) {
+      window.__nativeSeq = Array.isArray(nat) ? nat.slice() : [nat];
+      window.__nativeI = 0;
       window.BarcodeDetector = class { static async getSupportedFormats() { return ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'qr_code']; }
-        constructor(o) { window.__nativeFormats = o.formats; } async detect(src) { window.__nativeUsed = true; window.__nativeCalls = (window.__nativeCalls || 0) + 1; window.__nativeSrc = src instanceof HTMLCanvasElement ? [src.width, src.height] : String(src); return [{ rawValue: nat, format: 'upc_a' }]; } };
+        constructor(o) { window.__nativeFormats = o.formats; }
+        async detect(src) {
+          window.__nativeUsed = true; window.__nativeCalls = (window.__nativeCalls || 0) + 1;
+          window.__nativeSrc = src instanceof HTMLCanvasElement ? [src.width, src.height] : String(src);
+          const v = window.__nativeSeq[Math.min(window.__nativeI, window.__nativeSeq.length - 1)];
+          return v ? [{ rawValue: v, format: 'upc_a' }] : [];
+        } };
     }
   }, [JSON.stringify(save), native]);
   await page.goto(URL_); await page.waitForSelector('#list-groups .row');
@@ -164,7 +172,7 @@ const sheetOpen = (page) => page.$eval('#scan-sheet', (d) => d.open);
   await liveScan(page);
   await page.waitForFunction(() => document.querySelector('#scan-sheet .scan-guide').dataset.state === 'orange', null, { timeout: 20000 });
   const h = await hint(page);
-  ok(h === "Not in Wegmans' online catalog, try again", `5: orange hint "${h}"`);
+  ok(h === "Not in the online catalog. Close and type a name", `5: orange hint "${h}"`);
   await page.waitForTimeout(4000);
   ok(await sheetOpen(page) && (await guide(page)) === 'orange', '5: still open and orange 4 s later (no auto-dismiss)');
   ok(!(await page.$eval('#confirm-dlg', (d) => d.open)), '5: no not-found dialog');
@@ -325,6 +333,139 @@ const sheetOpen = (page) => page.$eval('#scan-sheet', (d) => d.open);
   const n2 = await page.$$eval('#sheet-sug [role="option"]', (n) => n.length);
   ok(n2 >= 3 && n2 <= 10, `12: phone add sheet shows recents too (${n2})`);
   ok(errors.length === 0, `12: no console errors ${errors.join('|')}`);
+  await ctx.close();
+}
+
+// ---------- 13. L63: a checked similar (non-exact) line gets the Replace prompt; Replace unchecks ----------
+{
+  const { ctx, page, errors } = await open(upc(CODES.pasta));
+  await page.evaluate(() => {
+    localStorage.setItem('shopsmartr:shopStore:v1', 'wegmans:90');
+    const st = JSON.parse(localStorage.getItem('shopsmartr:v1'));
+    // drop any priced Pasta penne added earlier (recents pick) so the scan is not an exact bump
+    st.items = st.items.filter((i) => i.id === 'i-pasta' || i.priced?.sku !== '70001');
+    let pasta = st.items.find((i) => i.id === 'i-pasta');
+    if (!pasta) { pasta = { id: 'i-pasta', name: 'pasta', qty: 3, unit: '', notes: 'penne', storeId: '', checked: true }; st.items.push(pasta); }
+    pasta.checked = true; pasta.name = 'pasta'; pasta.qty = 3; pasta.notes = 'penne'; pasta.unit = pasta.unit || '';
+    delete pasta.priced; delete pasta.noMatch;
+    localStorage.setItem('shopsmartr:v1', JSON.stringify(st));
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.goto(URL_ + '#list'); await page.waitForSelector('#scan-btn:not([hidden])');
+  await page.waitForFunction(() => {
+    const i = JSON.parse(localStorage.getItem('shopsmartr:v1')).items.find((x) => x.id === 'i-pasta');
+    return i && i.checked === true && i.name === 'pasta';
+  });
+  await page.waitForFunction(() => (document.getElementById('shopat-label')?.textContent || '').trim() === 'Transit Rd.');
+  await page.click('#scan-btn'); await page.waitForSelector('#scan-sheet[open]');
+  await page.waitForFunction(() => document.querySelector('#scan-sheet .scan-guide').dataset.state === 'green', null, { timeout: 15000 });
+  await page.click('#scan-sheet .scan-view');
+  await page.waitForSelector('#confirm-dlg[open]', { timeout: 8000 });
+  const title = (await page.textContent('#confirm-dlg [id$="title"], #confirm-dlg h2')).trim();
+  ok(title === "Replace 'pasta' with 'Pasta penne'?", `13: asks "${title}" (checked similar line)`);
+  await page.click('#confirm-dlg button:has-text("Replace")');
+  await toast(page, /Replaced pasta with Pasta penne/);
+  const after = (await list(page)).find((i) => i.id === 'i-pasta');
+  ok(after && after.name === 'Pasta penne' && after.qty === 3 && after.notes === 'penne' && after.priced?.sku === '70001' && after.checked === false,
+    `13: replaced in place, unchecked, qty/notes kept (checked=${after?.checked}, name=${after?.name})`);
+  await page.click('#toast-undo');
+  await page.waitForFunction(() => {
+    const i = JSON.parse(localStorage.getItem('shopsmartr:v1')).items.find((x) => x.id === 'i-pasta');
+    return i && i.name === 'pasta' && i.checked === true && i.qty === 3;
+  });
+  const back = (await list(page)).find((i) => i.id === 'i-pasta');
+  ok(back.name === 'pasta' && back.checked === true && back.qty === 3 && !back.priced, '13: Undo restores the checked typed line');
+  ok(errors.length === 0, `13: no console errors ${errors.join('|')}`);
+  await ctx.close();
+}
+// ---------- 14. L64: a second exact scan still Undoes back to the original checked quantity ----------
+{
+  const { ctx, page, errors } = await open(upc(CODES.milk));
+  await page.evaluate(() => {
+    localStorage.setItem('shopsmartr:shopStore:v1', 'wegmans:90');
+    const st = JSON.parse(localStorage.getItem('shopsmartr:v1'));
+    for (const i of st.items) {
+      if (i.priced?.sku === '94427' || i.id === 'i-milk') { i.checked = true; i.qty = 2; i.storeId = 'wegmans-90'; if (i.priced) i.priced.storeNo = '90'; }
+    }
+    localStorage.setItem('shopsmartr:v1', JSON.stringify(st));
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.goto(URL_ + '#list'); await page.waitForSelector('#scan-btn:not([hidden])');
+  await page.waitForFunction(() => {
+    const i = JSON.parse(localStorage.getItem('shopsmartr:v1')).items.find((x) => x.priced?.sku === '94427');
+    return i && i.checked === true && i.qty === 2;
+  });
+  await page.waitForFunction(() => (document.getElementById('shopat-label')?.textContent || '').trim() === 'Transit Rd.');
+  await scan(page);
+  const t1 = await toast(page, /Unchecked/);
+  ok(/Unchecked Whole Milk, qty 3/.test(t1), `14: first toast is uncheck (${t1})`);
+  await scan(page);
+  const t2 = await toast(page, /now 4/);
+  ok(/Whole Milk: now 4/.test(t2), `14: second toast is "now 4" (${t2})`);
+  const mid = (await list(page)).find((i) => i.priced?.sku === '94427');
+  ok(mid.qty === 4 && mid.checked === false, `14: qty 4 unchecked before Undo (qty ${mid.qty})`);
+  const hasUndo = await page.$eval('#toast-undo', (b) => !!(b && b.offsetParent));
+  ok(hasUndo, '14: the second toast still offers Undo');
+  await page.click('#toast-undo');
+  await page.waitForFunction(() => {
+    const i = JSON.parse(localStorage.getItem('shopsmartr:v1')).items.find((x) => x.priced?.sku === '94427');
+    return i && i.qty === 2 && i.checked === true;
+  });
+  const back = (await list(page)).find((i) => i.priced?.sku === '94427');
+  ok(back.qty === 2 && back.checked === true, '14: Undo after two scans restores checked qty 2, not just the last bump');
+  ok(errors.length === 0, `14: no console errors ${errors.join('|')}`);
+  await ctx.close();
+}
+// ---------- 15. L66: after a green lock, an unknown code updates the hint at once (no stale "Found") ----------
+{
+  const { ctx, page, errors } = await open(upc(CODES.milk), 'upca', { native: [upc(CODES.milk), upc(CODES.unknown)], blank: true });
+  await page.goto(URL_ + '#list'); await page.waitForSelector('#scan-btn:not([hidden])');
+  await liveScan(page);
+  await page.waitForFunction(() => document.querySelector('#scan-sheet .scan-guide').dataset.state === 'green', null, { timeout: 15000 });
+  ok(/^Found Whole Milk$/.test(await hint(page)), `15: locked with "${await hint(page)}"`);
+  await page.evaluate(() => { window.__nativeI = 1; });
+  await page.waitForFunction(() => document.querySelector('#scan-sheet .scan-guide').dataset.state === 'orange', null, { timeout: 8000 });
+  const h = await hint(page);
+  ok(h === 'Not in the online catalog. Close and type a name', `15: hint updated at once ("${h}")`);
+  ok(!h.startsWith('Found'), '15: aria-live text is not a stale "Found <name>"');
+  ok(await sheetOpen(page), '15: sheet stays open');
+  const n = (await list(page)).filter((i) => i.priced?.sku === '94427').reduce((a, i) => a + (i.qty || 1), 0);
+  await page.waitForTimeout(1500);
+  ok(await sheetOpen(page) && (await guide(page)) === 'orange', '15: still orange, nothing auto-accepted');
+  await page.click('#scan-sheet [data-close]');
+  await page.waitForFunction(() => !document.getElementById('scan-sheet').open, null, { timeout: 5000 });
+  ok(errors.length === 0, `15: no console errors ${errors.join('|')}`);
+  await ctx.close();
+}
+// ---------- 16. L67: Enter while green accepts now (and does not just Close) ----------
+{
+  const { ctx, page, errors } = await open(upc(CODES.milk));
+  await page.evaluate(() => {
+    localStorage.setItem('shopsmartr:shopStore:v1', 'wegmans:90');
+    const st = JSON.parse(localStorage.getItem('shopsmartr:v1'));
+    for (const i of st.items) {
+      if (i.priced?.sku === '94427' || i.id === 'i-milk') { i.checked = false; i.qty = 2; i.storeId = 'wegmans-90'; if (i.priced) i.priced.storeNo = '90'; }
+    }
+    localStorage.setItem('shopsmartr:v1', JSON.stringify(st));
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.goto(URL_ + '#list'); await page.waitForSelector('#scan-btn:not([hidden])');
+  await page.waitForFunction(() => {
+    const i = JSON.parse(localStorage.getItem('shopsmartr:v1')).items.find((x) => x.priced?.sku === '94427');
+    return i && i.checked === false && i.qty === 2;
+  });
+  await page.waitForFunction(() => (document.getElementById('shopat-label')?.textContent || '').trim() === 'Transit Rd.');
+  await liveScan(page);
+  await page.waitForFunction(() => document.querySelector('#scan-sheet .scan-guide').dataset.state === 'green', null, { timeout: 15000 });
+  const enterAt = Date.now();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => !document.getElementById('scan-sheet').open, null, { timeout: 2000 });
+  ok(Date.now() - enterAt < 1500, `16: Enter while green accepts at once (${Date.now() - enterAt} ms)`);
+  const t = await toast(page, /now 3/);
+  ok(/Whole Milk: now 3/.test(t), `16: milk bumped (${t})`);
+  const after = (await list(page)).find((i) => i.priced?.sku === '94427');
+  ok(after && after.qty === 3 && after.checked === false, `16: qty 2 -> 3 (qty ${after?.qty})`);
+  ok(errors.length === 0, `16: no console errors ${errors.join('|')}`);
   await ctx.close();
 }
 server.close();

@@ -1789,6 +1789,7 @@ let scanner = null;        // the running camera (scanner.js), while the scan sh
 let scanBusy = false;      // a scan is being looked up / asked about
 let scanSession = null;    // v0.4.2: the viewfinder state machine (scan.js createScanSession) while the sheet is open
 let scanAudio = null;      // v0.4.2: AudioContext for the lock ding, created/resumed in the Scan tap
+let bumpUndo = null;       // L64: { id, qty, checked } from the last uncheck, kept through later bumps of the same line
 const elsewhere = new Map();   // store key -> compact UPC lookup of another store's file (built on a miss, kept for the session)
 const isDesk = () => matchMedia('(min-width: 768px)').matches;
 
@@ -1885,14 +1886,18 @@ function productOfLine(line) {
 
 function bumpLine(line, name) {
   const b = Scan.scanBump(line, name);
-  const prev = { qty: line.qty, checked: Boolean(line.checked) };
+  bumpUndo = Scan.bumpUndoTarget(line, b, bumpUndo);
   commit(L.updateItem(state, line.id, b.patch));
-  UI.toast(b.toast, b.undo ? () => { commit(L.updateItem(state, line.id, prev)); } : null, b.undo ? 8000 : undefined);
+  const undo = bumpUndo;
+  UI.toast(b.toast, undo ? () => {
+    if (undo.id === line.id) { commit(L.updateItem(state, line.id, { qty: undo.qty, checked: undo.checked })); bumpUndo = null; }
+  } : null, undo ? 8000 : undefined);
 }
 
 /** Replace keeps the line's quantity, unit, notes, recipe link and place in the list; Undo puts the old line back. */
 function replaceLine(old, input) {
-  const fresh = { id: old.id, ...L.cleanItemInput({ ...input, qty: old.qty, unit: old.unit, notes: old.notes, recipe: old.recipe, covers: old.covers }), checked: Boolean(old.checked) };
+  // L63: a scan replace of a checked similar line unchecks it (Undo puts the old line back, checked and all).
+  const fresh = { id: old.id, ...L.cleanItemInput({ ...input, qty: old.qty, unit: old.unit, notes: old.notes, recipe: old.recipe, covers: old.covers }), checked: false };
   expandFor(fresh);
   commit({ ...state, items: state.items.map((it) => (it.id === old.id ? fresh : it)) });
   UI.toast(`Replaced ${old.name} with ${fresh.name}`, () => {
@@ -1962,6 +1967,13 @@ function bindScan() {
     if (e.target.closest('#scan-torch')) return;
     scanSession?.accept();
   });
+  // L67: Enter/Space on the sheet while green accepts now, and does not activate Close (which would drop the lock).
+  dlg.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    if (scanSession?.state !== 'green') return;
+    e.preventDefault(); e.stopPropagation();
+    scanSession.accept();
+  }, true);
   el('scan-torch').addEventListener('click', async () => {
     const b = el('scan-torch'); const on = b.getAttribute('aria-pressed') !== 'true';
     if (await scanner?.setTorch(on)) b.setAttribute('aria-pressed', String(on));
