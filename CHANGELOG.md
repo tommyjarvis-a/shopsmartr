@@ -2,6 +2,39 @@
 
 All notable changes to Happy Wife Helper (formerly ShopSmartR; the repo keeps the shopsmartr name). This project is in **alpha**; data and UI may change.
 
+## [0.4.2-alpha] - 2026-12-04 (alpha)
+
+A quieter, more accurate scanner. No new buttons, icons or panels; the CSP, the saved list (`shopsmartr:v1`) and Save list / Restore are unchanged.
+
+### Changed
+- **The guide box shows what the scanner sees.** Red: nothing read yet ("Hold the barcode inside the box"). Orange: something was
+  read but isn't trusted, because two frames disagree ("Hold steady…") or the code isn't in any of the three store files
+  ("Not in Wegmans' online catalog, try again", not repeated within 5 seconds). Green: the same valid code was read twice in a row
+  and found in a store file ("Found <name>"). Both readers need the two matching reads now, including the browser's built-in
+  barcode reader on Android.
+- **No more closing on the first read.** The camera stays open on red and orange. On green, tap the picture to add it now, or it is
+  added after about 3 seconds. Losing the code or reading a different one drops back from green and cancels the countdown. The
+  camera ends only on an accepted scan, Close, or when the app is hidden or the screen changes (M12). The "Not in Wegmans' online
+  catalog" dialog is gone from the scan; an unknown code just stays orange and nothing is added.
+- After a scan is accepted, everything works as before: bump (and uncheck), the Replace question, "Not sold at", and Undo.
+- **Only the box is read.** Both readers decode just the guide area (the middle 80% by 40% of what you see, at most 1280 px wide),
+  measured on the picture as shown, since the video fills the view and may be cropped at the edges.
+- **A buzz and a ding on green**, once per lock: a 50 ms vibration where the phone supports it (Android; nothing on iPhone) and a soft
+  120 ms tone made with Web Audio, set up when you tap Scan. On iPhone it follows the silent switch (and is set to mix with music
+  where Safari allows).
+
+### Added
+- **Recent scans.** With the add box (desktop) or the add sheet's Item field (phone) focused and empty, the last scans that were
+  accepted show in the usual suggestion list, newest first (up to 10). Pick one to add it, priced, like any suggestion. Codes the
+  open store's file doesn't have are left out. They are kept on this device only (`shopsmartr:scanHistory:v1`, up to 15, one per code),
+  not in Save list files. Shop search is unchanged.
+
+### Tests
+- test/v042.test.mjs: viewfinder states (red, orange, green), the accept timer and tap, lost or changed codes, stop() clearing timers,
+  other-store lookups, the decode area math, vibrate and ding with mocks, audio primed in the tap, scan history and recents.
+  `tools/e2e/scan.mjs`: the sheet stays open until a tap or about 3 s, an unknown code stays orange and adds nothing, one buzz and
+  one ding per lock, Recent scans in the add box and sheet (not Shop), the fake BarcodeDetector path, and M12 still ends the tracks.
+
 ## [0.4.1-alpha] - 2026-12-03 (alpha)
 
 Patch for Tester's v0.4.0-alpha gate (ad9b2fd): one Low (L62) and the checked-line scan behaviour.

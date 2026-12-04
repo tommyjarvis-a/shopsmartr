@@ -50,6 +50,7 @@ export const KEY_REGISTRY = [
   { key: 'shopsmartr:beforeLoad:v1.bak', cls: 'exclude', what: 'local copy before Load › Replace' },
   { key: 'shopsmartr:beforeClear:v1.bak', cls: 'exclude', what: 'local copy before Clear checked items' },
   { key: 'shopsmartr:beforeSwitch:v1.bak', cls: 'exclude', what: 'local copy of the list before a Shop at store switch (v0.3.0)' },
+  { key: 'shopsmartr:scanHistory:v1', cls: 'exclude', what: 'recent verified barcode scans on this device (v0.4.2)' },
 ];
 /** Storage outside localStorage, always excluded: derived AES keys for the price and recipe feeds. */
 export const EXCLUDED_STORES = [{ indexedDB: 'shopsmartr-keys', what: 'derived feed keys (never the passphrase)' }];

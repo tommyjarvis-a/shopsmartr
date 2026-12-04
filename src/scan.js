@@ -1,4 +1,4 @@
-// v0.4.1: barcode scan -> catalog row. Pure functions (no DOM, no camera); the camera lives in scanner.js.
+// v0.4.1/v0.4.2: barcode scan -> catalog row, the viewfinder state machine and Recent scans. No DOM or camera here (lock feedback takes injected globals); the camera lives in scanner.js.
 // Codes are compared as GTIN-14: UPC-A (12), EAN-13 (13), EAN-8 (8) and expanded UPC-E, left-padded with zeros,
 // which is how the feed stores them (`upcs`, or the older single `upc`).
 import { tokenize, getItem, storeKey } from './catalog.js';
@@ -250,3 +250,222 @@ export function compactLookup(cat) {
 
 export const SCAN_LOCKED = 'Unlock prices to scan';
 export const UNKNOWN_CODE = 'Not in Wegmans\' online catalog';
+
+// ---------- v0.4.2: quieter, more accurate scanner ----------
+export const HOLD_HINT = 'Hold the barcode inside the box';
+export const STEADY_HINT = 'Hold steady…';
+export const CHECKING_HINT = 'Checking the other stores…';
+export const notInCatalogHint = (store = 'Wegmans') => `Not in ${store}' online catalog, try again`;
+export const foundHint = (name) => `Found ${name}`;
+export const SCAN_TIMING = { acceptMs: 3000, lostMs: 900, hintCooldownMs: 5000 };
+
+/**
+ * The part of a camera frame to decode: the guide box (center 80% wide x 40% tall of what the user SEES), mapped
+ * into frame pixels. The <video> is object-fit: cover, so when the frame's shape differs from the view's, part of the
+ * frame is cut off on screen; the box is measured inside the visible part. Without view sizes the whole frame is the
+ * visible part. The output is scaled down so it is at most `cap` px wide. Returns integer
+ * { sx, sy, sw, sh, dw, dh } (source rect in frame pixels, destination size).
+ */
+export function scanRoi(vw, vh, viewW = 0, viewH = 0, { fx = 0.8, fy = 0.4, cap = 1280 } = {}) {
+  let visW = vw; let visH = vh;
+  if (viewW > 0 && viewH > 0 && vw > 0 && vh > 0) {
+    const s = Math.max(viewW / vw, viewH / vh);   // cover scale
+    visW = Math.min(vw, viewW / s); visH = Math.min(vh, viewH / s);
+  }
+  const sw = Math.max(1, Math.round(visW * fx)); const sh = Math.max(1, Math.round(visH * fy));
+  const sx = Math.round((vw - sw) / 2); const sy = Math.round((vh - sh) / 2);
+  const k = Math.min(1, cap / sw);
+  return { sx, sy, sw, sh, dw: Math.max(1, Math.round(sw * k)), dh: Math.max(1, Math.round(sh * k)) };
+}
+
+/**
+ * The viewfinder's state machine. Feed it every decoded frame (or null for "nothing read") with frame(); it
+ * reports colors/hints through onState and decides when a code is accepted.
+ *  - red: nothing read (hint HOLD_HINT).
+ *  - orange: something was read but isn't trusted yet: two frames disagree, or the code isn't in any store
+ *    file (hint deduped with a cooldown). The camera stays open.
+ *  - green: the same valid code read twice in a row AND found by resolve(gtin) (any store). onLock fires once per
+ *    lock (vibrate + ding); accept() or acceptMs later calls onAccept(gtin, hit) once and the session stops.
+ *    A lost code (no read for lostMs) or a different code drops it back and cancels the timer.
+ * resolve(gtin) -> hit | null, or a Promise of one (another store's file may need opening); results are cached.
+ * Timers and the clock are injectable for tests; stop() clears every timer.
+ */
+export function createScanSession({ resolve, onState = () => {}, onLock = () => {}, onAccept = () => {}, onPending = () => {},
+  now = () => Date.now(), setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (t) => clearTimeout(t), timing = {}, store } = {}) {
+  const T = { ...SCAN_TIMING, ...timing };
+  let state = 'red'; let hint = HOLD_HINT;
+  let last = null; let count = 0; let lastReadAt = -Infinity;
+  let green = null;        // { gtin, hit } while locked
+  let acceptT = null; let lostT = null;
+  let stopped = false; let accepted = false;
+  const cache = new Map();   // gtin -> hit | null (resolved) or Promise (pending)
+  const shown = new Map();   // orange hint text -> when it was last shown
+  const emit = () => onState({ state, hint, gtin: green?.gtin ?? last, hit: green?.hit ?? null });
+  const setHint = (text, { dedupe = false } = {}) => {
+    if (dedupe) {
+      const t = shown.get(text);
+      if (t !== undefined && now() - t < T.hintCooldownMs) return;   // keep the current text: no repeat announcement
+      shown.set(text, now());
+    }
+    hint = text;
+  };
+  const clearAccept = () => { if (acceptT !== null) { clearTimer(acceptT); acceptT = null; } };
+  const clearLost = () => { if (lostT !== null) { clearTimer(lostT); lostT = null; } };
+  function toRed() {
+    clearAccept(); green = null;
+    if (state !== 'red' || hint !== HOLD_HINT) { state = 'red'; hint = HOLD_HINT; emit(); }
+  }
+  function armLost() {
+    clearLost();
+    lostT = setTimer(() => { lostT = null; if (!stopped) { last = null; count = 0; toRed(); } }, T.lostMs);
+  }
+  function toOrange(text) {
+    clearAccept(); green = null;
+    const before = hint;
+    setHint(text, { dedupe: true });
+    if (state !== 'orange' || hint !== before) { state = 'orange'; emit(); }
+  }
+  function toGreen(gtin, hit) {
+    if (green?.gtin === gtin) return;
+    clearAccept();
+    green = { gtin, hit }; state = 'green'; hint = foundHint(hit?.name ?? prettyCode(gtin));
+    emit();
+    onLock(gtin, hit);
+    acceptT = setTimer(() => { acceptT = null; accept(); }, T.acceptMs);
+  }
+  function settle(gtin, hit) {
+    if (stopped || last !== gtin || count < 2) return;   // the camera moved on while it was being looked up
+    if (hit) toGreen(gtin, hit); else toOrange(notInCatalogHint(store));
+  }
+  function check(gtin) {
+    if (cache.has(gtin)) {
+      const v = cache.get(gtin);
+      if (v && typeof v.then === 'function') return;   // still looking
+      settle(gtin, v); return;
+    }
+    let r;
+    try { r = resolve ? resolve(gtin) : null; } catch { r = null; }
+    if (r && typeof r.then === 'function') {
+      cache.set(gtin, r);
+      onPending(gtin);
+      r.then((hit) => hit ?? null, () => null).then((hit) => { cache.set(gtin, hit); settle(gtin, hit); });
+    } else { cache.set(gtin, r ?? null); settle(gtin, r ?? null); }
+  }
+  function frame(read) {
+    if (stopped) return;
+    const gtin = read ? normalizeScan(read.text ?? read.rawValue ?? '', read.format ?? '') : null;
+    if (!gtin) return;   // nothing (or a bad check digit): the lost timer decides when to fall back to red
+    lastReadAt = now();
+    armLost();
+    if (gtin === last) count += 1;
+    else {
+      const disagree = last !== null;
+      last = gtin; count = 1;
+      if (green) { clearAccept(); green = null; }
+      if (disagree) { toOrange(STEADY_HINT); return; }
+    }
+    if (count >= 2) check(gtin);
+  }
+  function accept() {
+    if (stopped || accepted || !green) return false;
+    accepted = true;
+    const { gtin, hit } = green;
+    stop();
+    onAccept(gtin, hit);
+    return true;
+  }
+  function stop() { stopped = true; clearAccept(); clearLost(); }
+  emit();
+  return {
+    frame, accept, stop,
+    get state() { return state; }, get hint() { return hint; }, get gtin() { return green?.gtin ?? null; },
+    get stopped() { return stopped; }, get lastReadAt() { return lastReadAt; },
+  };
+}
+
+// ---------- v0.4.2: recent verified scans (shopsmartr:scanHistory:v1, device-only, not in backups) ----------
+export const SCAN_HISTORY_KEY = 'shopsmartr:scanHistory:v1';
+export const SCAN_HISTORY_CAP = 15;
+export const RECENT_SHOWN = 10;
+
+/** Cleans a stored history: [{ gtin, at }] with valid GTIN-14s, deduped (first wins), newest first, capped. */
+export function cleanHistory(x, cap = SCAN_HISTORY_CAP) {
+  if (!Array.isArray(x)) return [];
+  const out = []; const seen = new Set();
+  for (const e of x) {
+    const g = typeof e?.gtin === 'string' ? e.gtin : '';
+    if (!/^\d{14}$/.test(g) || !gtinCheckOk(g) || seen.has(g)) continue;
+    const at = Number.isFinite(e.at) ? e.at : 0;
+    seen.add(g); out.push({ gtin: g, at });
+  }
+  out.sort((a, b) => b.at - a.at);
+  return out.slice(0, cap);
+}
+export function loadHistory(storage = globalThis.localStorage) {
+  try { return cleanHistory(JSON.parse(storage?.getItem(SCAN_HISTORY_KEY) ?? '[]')); } catch { return []; }
+}
+/** The history with `gtin` moved/added to the front. */
+export function pushHistory(list, gtin, at = Date.now(), cap = SCAN_HISTORY_CAP) {
+  if (!/^\d{14}$/.test(String(gtin))) return cleanHistory(list, cap);
+  return cleanHistory([{ gtin, at }, ...cleanHistory(list, cap + 1).filter((e) => e.gtin !== gtin)], cap);
+}
+export function saveHistory(list, storage = globalThis.localStorage) {
+  try { storage?.setItem(SCAN_HISTORY_KEY, JSON.stringify(cleanHistory(list))); return true; } catch { return false; }
+}
+/**
+ * Recent scans for an empty add field: catalog items (getItem shape) from the current feed, newest first, at most
+ * `limit`. A code the current store file doesn't have (gone, or another store's) is left out.
+ */
+export function recentItems(list, cat, key = '', limit = RECENT_SHOWN) {
+  if (!cat) return [];
+  const out = []; const skus = new Set();
+  for (const e of cleanHistory(list)) {
+    const hit = findProduct(cat, e.gtin, key);
+    if (!hit || skus.has(hit.item.sku)) continue;
+    skus.add(hit.item.sku); out.push(hit.item);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+// ---------- v0.4.2: lock feedback (kept here so the Scan tap can prime audio before scanner.js loads) ----------
+/** v0.4.2: a short buzz on a green lock, where the browser has one (Android). No iOS workaround. */
+export function buzz(nav = globalThis.navigator) {
+  try { if (typeof nav?.vibrate === 'function') { nav.vibrate(50); return true; } } catch { /* blocked */ }
+  return false;
+}
+
+/**
+ * v0.4.2: the AudioContext for the ding, created or resumed inside the Scan tap (a user gesture), so iOS and Chrome
+ * allow it to play later. Plain Web Audio: on iPhone it follows the silent switch. Where Safari offers
+ * navigator.audioSession, it is set to 'ambient' (mixes with music and respects the switch). Returns the context or null.
+ */
+export function primeAudio(prev = null, g = globalThis) {
+  try {
+    if (g.navigator?.audioSession && g.navigator.audioSession.type !== 'ambient') g.navigator.audioSession.type = 'ambient';
+  } catch { /* not settable */ }
+  try {
+    const AC = g.AudioContext || g.webkitAudioContext;
+    if (!AC) return null;
+    const ac = prev && prev.state !== 'closed' ? prev : new AC();
+    if (ac.state === 'suspended') ac.resume?.().catch?.(() => {});
+    return ac;
+  } catch { return null; }
+}
+
+/** v0.4.2: a soft 120 ms "ding" (sine + gain envelope). Returns true when it was scheduled. */
+export function ding(ac, { freq = 880, ms = 120, peak = 0.18 } = {}) {
+  if (!ac || ac.state === 'closed') return false;
+  try {
+    const t = ac.currentTime; const end = t + ms / 1000;
+    const osc = ac.createOscillator(); const gain = ac.createGain();
+    osc.type = 'sine'; osc.frequency.setValueAtTime(freq, t);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(peak, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, end);
+    osc.connect(gain); gain.connect(ac.destination);
+    osc.start(t); osc.stop(end + 0.01);
+    return true;
+  } catch { return false; }
+}
+

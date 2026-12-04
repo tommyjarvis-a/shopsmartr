@@ -1,7 +1,7 @@
-// v0.4.0: camera + barcode decoding for the Scan button. The native BarcodeDetector is used where it really works
+// v0.4.0/v0.4.2: camera + barcode decoding for the Scan button. The native BarcodeDetector is used where it really works
 // (Chrome on Android); everywhere else (iPhone Safari, desktop) the vendored ZXing UPC/EAN readers decode frames
 // drawn from the <video> onto a canvas. Plain JS on the main thread: no workers, no wasm, nothing fetched.
-import { normalizeScan } from './scan.js';
+import { scanRoi } from './scan.js';
 
 export const SCAN_FORMATS = ['ean_13', 'upc_a', 'upc_e', 'ean_8'];
 
@@ -87,10 +87,13 @@ export function cameraError(err) {
 }
 
 /**
- * Starts the camera in `video` and calls onCode(gtin14) once for the first valid retail barcode (then stops looking).
- * Returns { stop(), torch: boolean, setTorch(on) }. Throws (camera errors) before anything is shown.
+ * Starts the camera in `video` and calls onFrame(read) for every decode attempt: { text, format } or null.
+ * It never stops by itself (the scan session decides); stop() ends the tracks and clears every timer.
+ * Only the guide box is decoded on both paths (scanRoi: center 80% x 40% of the visible picture, at most 1280 px
+ * wide). `view` is the element the video is shown in (for the object-fit: cover mapping).
+ * Returns { stop(), native, torch: boolean, setTorch(on) }. Throws (camera errors) before anything is shown.
  */
-export async function startScanner(video, { onCode, detector, pace = 110 } = {}) {
+export async function startScanner(video, { onFrame, detector, pace = 110, view = null } = {}) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
   video.srcObject = stream;
   video.setAttribute('playsinline', ''); video.muted = true;
@@ -101,41 +104,32 @@ export async function startScanner(video, { onCode, detector, pace = 110 } = {})
   const zxr = native ? null : await zxingReader();
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  let stopped = false; let timer = 0; let last = ''; let lastCount = 0; let unwatch = null;
-  const found = (text, format) => {
-    const g = normalizeScan(text, format);
-    if (!g) return false;
-    // ZXing reads a frame on its own; ask for the same code twice in a row before trusting it.
-    if (!native) { if (g === last) lastCount += 1; else { last = g; lastCount = 1; } if (lastCount < 2) return false; }
-    stop();
-    onCode?.(g);
-    return true;
-  };
+  let stopped = false; let timer = 0; let unwatch = null;
+  async function readFrame() {
+    const vw = video.videoWidth; const vh = video.videoHeight;
+    const r = view?.getBoundingClientRect?.();
+    const roi = scanRoi(vw, vh, r?.width ?? 0, r?.height ?? 0);
+    canvas.width = roi.dw; canvas.height = roi.dh;
+    ctx.drawImage(video, roi.sx, roi.sy, roi.sw, roi.sh, 0, 0, roi.dw, roi.dh);
+    if (native) {
+      const codes = await native.detect(canvas);
+      const c = codes?.[0];
+      return c ? { text: c.rawValue, format: c.format } : null;
+    }
+    const img = ctx.getImageData(0, 0, roi.dw, roi.dh);
+    return zxr.decode(toGray(img.data, roi.dw * roi.dh), roi.dw, roi.dh);
+  }
   async function tick() {
     if (stopped) return;
-    try {
-      if (video.readyState >= 2 && video.videoWidth) {
-        if (native) {
-          const codes = await native.detect(video);
-          for (const c of codes) if (found(c.rawValue, c.format)) return;
-        } else {
-          // the middle band of the frame, at most 1280 px wide (where the guide box is)
-          const vw = video.videoWidth; const vh = video.videoHeight;
-          const sw = vw; const sh = Math.round(vh * 0.5); const sy = Math.round((vh - sh) / 2);
-          const k = Math.min(1, 1280 / sw);
-          canvas.width = Math.round(sw * k); canvas.height = Math.round(sh * k);
-          ctx.drawImage(video, 0, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const r = zxr.decode(toGray(img.data, canvas.width * canvas.height), canvas.width, canvas.height);
-          if (r && found(r.text, r.format)) return;
-        }
-      }
-    } catch { /* a bad frame; keep going */ }
+    let read = null;
+    try { if (video.readyState >= 2 && video.videoWidth) read = await readFrame(); } catch { read = null; /* a bad frame; keep going */ }
+    if (stopped) return;
+    try { onFrame?.(read); } catch { /* the session's problem, not the camera's */ }
     if (!stopped) timer = setTimeout(tick, pace);
   }
   function stop() {
     if (stopped) return;
-    stopped = true; clearTimeout(timer);
+    stopped = true; clearTimeout(timer); timer = 0;
     unwatch?.(); unwatch = null;
     releaseCamera(stream, video);
   }

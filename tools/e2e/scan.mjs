@@ -45,9 +45,14 @@ async function open(code, type = 'upca', { width = 1100, height = 900, native = 
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.addInitScript(([s, nat]) => {
     if (!localStorage.getItem('shopsmartr:v1')) localStorage.setItem('shopsmartr:v1', s);
+    // v0.4.2 lock feedback spies: count vibrate calls and ding oscillators (the real Web Audio still runs).
+    window.__vib = []; navigator.vibrate = (ms) => { window.__vib.push(ms); return true; };
+    window.__osc = 0;
+    const RealAC = window.AudioContext;
+    if (RealAC) window.AudioContext = class extends RealAC { createOscillator() { window.__osc += 1; return super.createOscillator(); } };
     if (nat) {
       window.BarcodeDetector = class { static async getSupportedFormats() { return ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'qr_code']; }
-        constructor(o) { window.__nativeFormats = o.formats; } async detect() { window.__nativeUsed = true; return [{ rawValue: nat, format: 'upc_a' }]; } };
+        constructor(o) { window.__nativeFormats = o.formats; } async detect(src) { window.__nativeUsed = true; window.__nativeCalls = (window.__nativeCalls || 0) + 1; window.__nativeSrc = src instanceof HTMLCanvasElement ? [src.width, src.height] : String(src); return [{ rawValue: nat, format: 'upc_a' }]; } };
     }
   }, [JSON.stringify(save), native]);
   await page.goto(URL_); await page.waitForSelector('#list-groups .row');
@@ -72,6 +77,9 @@ async function liveScan(page, button = '#scan-btn') {
   }, null, { timeout: 15000 });
 }
 const trackState = (page) => page.evaluate(() => window.__scanTrack?.readyState ?? null);
+const guide = (page) => page.$eval('#scan-sheet .scan-guide', (g) => g.dataset.state || 'red');
+const hint = (page) => page.textContent('#scan-hint');
+const sheetOpen = (page) => page.$eval('#scan-sheet', (d) => d.open);
 
 // ---------- 1. locked ----------
 {
@@ -91,7 +99,16 @@ const trackState = (page) => page.evaluate(() => window.__scanTrack?.readyState 
   const { ctx, page, errors } = await open(upc(CODES.milk));
   await page.click('#scan-btn'); await page.waitForSelector('#scan-sheet[open]');
   ok(await page.$eval('#scan-torch', (b) => b.hidden), '2: no Light button (fake camera has no torch)');
-  await page.waitForFunction(() => !document.getElementById('scan-sheet').open, null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector('#scan-sheet .scan-guide').dataset.state === 'green', null, { timeout: 15000 });
+  const greenAt = Date.now();
+  ok(/^Found Whole Milk$/.test(await hint(page)), `2: green says "${await hint(page)}"`);
+  await page.waitForTimeout(2000);
+  ok(await sheetOpen(page) && (await guide(page)) === 'green', '2: still open and green 2 s after the lock (no auto-dismiss on first read)');
+  await page.waitForFunction(() => !document.getElementById('scan-sheet').open, null, { timeout: 5000 });
+  const took = Date.now() - greenAt;
+  ok(took >= 2500 && took <= 4500, `2: auto-accepted about 3 s after green (${took} ms)`);
+  const fb = await page.evaluate(() => ({ vib: window.__vib, osc: window.__osc }));
+  ok(fb.vib.length === 1 && fb.vib[0] === 50 && fb.osc === 1, `2: one vibrate(50) and one ding per lock (${JSON.stringify(fb)})`);
   const t = await toast(page, /now 3/);
   ok(/Whole Milk: now 3/.test(t), `2: milk bumped, no prompt (${t})`);
   ok(!(await page.$eval('#confirm-dlg', (d) => d.open)), '2: no question asked');
@@ -104,7 +121,12 @@ const trackState = (page) => page.evaluate(() => window.__scanTrack?.readyState 
 // ---------- 3. replace prompt for a typed line, Replace + Undo ----------
 {
   const { ctx, page, errors } = await open(upc(CODES.pasta));
-  await scan(page);
+  await page.click('#scan-btn'); await page.waitForSelector('#scan-sheet[open]');
+  await page.waitForFunction(() => document.querySelector('#scan-sheet .scan-guide').dataset.state === 'green', null, { timeout: 15000 });
+  const tapAt = Date.now();
+  await page.click('#scan-sheet .scan-view');
+  await page.waitForFunction(() => !document.getElementById('scan-sheet').open, null, { timeout: 2000 });
+  ok(Date.now() - tapAt < 1500, `3: tapping the green camera view accepts at once (${Date.now() - tapAt} ms)`);
   await page.waitForSelector('#confirm-dlg[open]');
   const title = (await page.textContent('#confirm-dlg [id$="title"], #confirm-dlg h2')).trim();
   ok(title === "Replace 'pasta' with 'Pasta penne'?", `3: asks "${title}"`);
@@ -135,17 +157,22 @@ const trackState = (page) => page.evaluate(() => window.__scanTrack?.readyState 
   ok(errors.length === 0, `4: no console errors ${errors.join('|')}`);
   await ctx.close();
 }
-// ---------- 5. unknown code ----------
+// ---------- 5. unknown code: orange, stays open, adds nothing; Close ends the camera ----------
 {
   const { ctx, page, errors } = await open(upc(CODES.unknown));
   const n = (await list(page)).length;
-  await scan(page);
-  await page.waitForSelector('#confirm-dlg[open]');
-  ok(/Not in Wegmans' online catalog/.test(await page.textContent('#confirm-dlg')), '5: "Not in Wegmans\' online catalog"');
-  await page.click('#confirm-dlg button:has-text("Type a name")');
-  await page.waitForFunction(() => document.activeElement?.id === 'quick-name');
-  ok(true, '5: Type a name focuses the normal item box');
+  await liveScan(page);
+  await page.waitForFunction(() => document.querySelector('#scan-sheet .scan-guide').dataset.state === 'orange', null, { timeout: 20000 });
+  const h = await hint(page);
+  ok(h === "Not in Wegmans' online catalog, try again", `5: orange hint "${h}"`);
+  await page.waitForTimeout(4000);
+  ok(await sheetOpen(page) && (await guide(page)) === 'orange', '5: still open and orange 4 s later (no auto-dismiss)');
+  ok(!(await page.$eval('#confirm-dlg', (d) => d.open)), '5: no not-found dialog');
   ok((await list(page)).length === n, '5: nothing added');
+  ok(await page.evaluate(() => window.__vib.length === 0 && window.__osc === 0), '5: no buzz or ding without a green lock');
+  await page.click('#scan-sheet [data-close]');
+  await page.waitForFunction(() => window.__scanTrack.readyState === 'ended', null, { timeout: 5000 });
+  ok(!(await sheetOpen(page)) && (await trackState(page)) === 'ended', '5: Close ends the camera track');
   ok(errors.length === 0, `5: no console errors ${errors.join('|')}`);
   await ctx.close();
 }
@@ -171,6 +198,9 @@ const trackState = (page) => page.evaluate(() => window.__scanTrack?.readyState 
   await scan(page, '#scan-fab');
   const t = await toast(page, /now 4/);
   ok(await page.evaluate(() => window.__nativeUsed === true), '7: used the browser\'s BarcodeDetector');
+  const nat = await page.evaluate(() => ({ calls: window.__nativeCalls, src: window.__nativeSrc }));
+  ok(nat.calls >= 2, `7: native path needed 2+ identical reads before accepting (${nat.calls} reads)`);
+  ok(Array.isArray(nat.src) && nat.src[0] === 512 && nat.src[1] === 192, `7: BarcodeDetector reads only the guide box (canvas ${JSON.stringify(nat.src)} of a 640x480 frame)`);
   ok(/Whole Milk: now 4/.test(t), `7: the product's second code finds it (${t})`);
   ok(errors.length === 0, `7: no console errors ${errors.join('|')}`);
   await ctx.close();
@@ -258,6 +288,43 @@ const trackState = (page) => page.evaluate(() => window.__scanTrack?.readyState 
   const back = (await list(page)).find((i) => i.priced?.sku === '94427');
   ok(back.qty === 2 && back.checked === true, '11: Undo restores checked state and qty 2');
   ok(errors.length === 0, `11: no console errors ${errors.join('|')}`);
+  await ctx.close();
+}
+// ---------- 12. Recent scans in the empty add field (desktop bar and phone sheet), not on Shop search ----------
+{
+  const { ctx, page, errors } = await open(upc(CODES.milk), 'upca', { blank: true });
+  await page.goto(URL_ + '#list'); await page.waitForSelector('#scan-btn:not([hidden])');
+  const hist = await page.evaluate(() => JSON.parse(localStorage.getItem('shopsmartr:scanHistory:v1') || '[]'));
+  ok(hist.length >= 4 && hist.every((e) => /^\d{14}$/.test(e.gtin) && typeof e.at === 'number'), `12: history holds verified scans as {gtin, at} (${hist.length})`);
+  ok(new Set(hist.map((e) => e.gtin)).size === hist.length, '12: history deduped by GTIN');
+  ok(!hist.some((e) => e.gtin === CODES.unknown), '12: the unknown code was never remembered');
+  await page.fill('#quick-name', ''); await page.focus('#quick-name');
+  await page.waitForSelector('#quick-sug:not([hidden])', { timeout: 3000 });
+  const names = await page.$$eval('#quick-sug [role="option"] [data-name]', (n) => n.map((x) => x.textContent));
+  ok(names[0] === 'Whole Milk' && names.includes('Pasta penne') && names.includes('Orange juice') && !names.includes('Roses') && names.length <= 10,
+    `12: recents, newest first, only what the open store sells (${names.join(' | ')})`);
+  await page.type('#quick-name', 'pen');
+  await page.waitForTimeout(400);
+  const typed = await page.$$eval('#quick-sug [role="option"]', (n) => n.map((x) => x.textContent));
+  ok(typed.some((t) => /without price/.test(t)), '12: typing goes back to normal suggestions');
+  await page.fill('#quick-name', ''); await page.waitForTimeout(400);
+  ok(await page.isVisible('#quick-sug'), '12: clearing the field shows recents again');
+  const before = (await list(page)).filter((i) => i.priced?.sku === '70001').length;
+  await page.click('#quick-sug [role="option"]:has-text("Pasta penne")');
+  await toast(page, /Pasta penne/);
+  const after = (await list(page)).filter((i) => i.priced?.sku === '70001');
+  ok(after.length >= 1 && after.length >= before, '12: picking a recent adds it priced (same onPick/addPriced)');
+  await page.goto(URL_ + '#shop'); await page.waitForSelector('#shop-q');
+  await page.fill('#shop-q', ''); await page.focus('#shop-q'); await page.waitForTimeout(300);
+  ok(!(await page.isVisible('#quick-sug')) && !(await page.isVisible('#sheet-sug')), '12: no recents on Shop search');
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(URL_ + '#list'); await page.waitForSelector('#fab');
+  await page.click('#fab'); await page.waitForSelector('#item-sheet[open]');
+  await page.fill('#f-name', ''); await page.focus('#f-name');
+  await page.waitForSelector('#sheet-sug:not([hidden])', { timeout: 3000 });
+  const n2 = await page.$$eval('#sheet-sug [role="option"]', (n) => n.length);
+  ok(n2 >= 3 && n2 <= 10, `12: phone add sheet shows recents too (${n2})`);
+  ok(errors.length === 0, `12: no console errors ${errors.join('|')}`);
   await ctx.close();
 }
 server.close();

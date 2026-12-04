@@ -1455,6 +1455,14 @@ body, .app { min-height: 100vh; min-height: 100dvh; }
 .scan-view { position: relative; margin-top: var(--space-2); border-radius: var(--radius-lg); overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
 .scan-view video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .scan-guide { position: absolute; left: 10%; right: 10%; top: 30%; bottom: 30%; border: 2px solid rgba(255, 255, 255, .9); border-radius: var(--radius-md); box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .35); pointer-events: none; }
+/* v0.4.2: the guide's color is the scanner's state. Red: nothing read. Orange: read but not trusted (keep trying).
+   Green: found; tap the picture to add it now, or it is added in about 3 seconds. The decoded area matches this box. */
+.scan-guide { border-width: 3px; transition: border-color .15s ease; }
+.scan-guide, .scan-guide[data-state="red"] { border-color: #ef4444; }
+.scan-guide[data-state="orange"] { border-color: #f59e0b; }
+.scan-guide[data-state="green"] { border-color: #22c55e; }
+.scan-view:has(.scan-guide[data-state="green"]) { cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .scan-guide { transition: none; } }
 .scan-torch { position: absolute; right: var(--space-3); bottom: var(--space-3); }
 .scan-torch[aria-pressed="true"] { background: var(--color-primary-soft); color: var(--color-primary-text); }
 .scan-hint { margin-top: var(--space-3); text-align: center; color: var(--color-text-muted); font-size: var(--fs-sm); min-height: 1.4em; }

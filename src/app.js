@@ -1479,11 +1479,14 @@ function addPricedOrThrow(it, qty, unit) {
   return L.addedText(next.items[next.items.length - 1]);
 }
 
+/** v0.4.2: Recent scans for an empty add field, resolved against the open store file (gone codes are left out). */
+function recentScans() { return feed ? Scan.recentItems(Scan.loadHistory(), feed.catalog, shop.store) : []; }
+
 // ----- combobox suggestions (add bar + mobile add sheet), shared matcher -----
 const combos = [];
 function closeSuggest() { for (const c of combos) c.close(); }
 
-function bindSuggest(input, box, { onPick, onCustom }) {
+function bindSuggest(input, box, { onPick, onCustom, recent = null }) {
   let items = [];
   let active = -1;
   let text = '';
@@ -1505,6 +1508,16 @@ function bindSuggest(input, box, { onPick, onCustom }) {
   function update() {
     text = L.parseQuick(input.value).name.trim();
     if (!feed || document.activeElement !== input) { close(); return; }
+    if (recent && !input.value.trim()) {
+      // v0.4.2: an empty field shows the last verified scans (newest first), with the same options as typing.
+      items = recent();
+      if (!items.length) { close(); return; }
+      box.replaceChildren(...items.map((it, i) => UI.sugOption(it, `${box.id}-${i}`)));
+      box.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+      setActive(-1);
+      return;
+    }
     const t0 = performance.now();
     items = C.suggest(feed.catalog, feed.index, text, { limit: 5, store: shop.store });
     perf.lastSuggest = performance.now() - t0;
@@ -1522,6 +1535,7 @@ function bindSuggest(input, box, { onPick, onCustom }) {
   }
   const later = debounce(update, DEBOUNCE_MS);
   input.addEventListener('input', later);
+  if (recent) input.addEventListener('focus', () => { if (!input.value.trim()) update(); });
   input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) close(); }, 0));
   input.addEventListener('keydown', (e) => {
     if (box.hidden) return;
@@ -1612,6 +1626,7 @@ function bindShop() {
       UI.toast(msg);
     },
     onCustom: () => addbar.requestSubmit(),
+    recent: recentScans,
   });
   const form = el('item-form');
   bindSuggest(el('f-name'), el('sheet-sug'), {
@@ -1623,6 +1638,7 @@ function bindShop() {
       el('f-name').focus();
     },
     onCustom: () => form.requestSubmit(el('sheet-submit')),
+    recent: recentScans,
   });
 }
 
@@ -1771,13 +1787,19 @@ async function switchToStore(key) {
 // ---------- v0.4.0: Scan a barcode ----------
 let scanner = null;        // the running camera (scanner.js), while the scan sheet is open
 let scanBusy = false;      // a scan is being looked up / asked about
+let scanSession = null;    // v0.4.2: the viewfinder state machine (scan.js createScanSession) while the sheet is open
+let scanAudio = null;      // v0.4.2: AudioContext for the lock ding, created/resumed in the Scan tap
 const elsewhere = new Map();   // store key -> compact UPC lookup of another store's file (built on a miss, kept for the session)
 const isDesk = () => matchMedia('(min-width: 768px)').matches;
 
 function scanHint(text, kind = '') { UI.setStatus(el('scan-hint'), text, kind); }
+function scanGuide(st) { const g = document.querySelector('#scan-sheet .scan-guide'); if (g) g.dataset.state = st; }
 function stopScanner() {
+  try { scanSession?.stop(); } catch { /* already stopped */ }
+  scanSession = null;
   try { scanner?.stop(); } catch { /* already stopped */ }
   scanner = null;
+  scanGuide('red');
   const torch = el('scan-torch');
   if (torch) { torch.hidden = true; torch.setAttribute('aria-pressed', 'false'); }
 }
@@ -1792,21 +1814,51 @@ function abandonScan() {
 async function openScan() {
   if (scanBusy) return;
   if (!feed) { UI.toast(Scan.SCAN_LOCKED); location.hash = '#shop'; return; }
+  scanAudio = Scan.primeAudio(scanAudio);   // inside the tap, before any await, so the ding may play later
   const dlg = el('scan-sheet');
+  scanGuide('red');
   scanHint('Starting the camera…');
   el('scan-torch').hidden = true; el('scan-torch').setAttribute('aria-pressed', 'false');
   dlg.showModal();
   try {
     const { startScanner } = await import('./scanner.js');
     if (!dlg.open) return;
-    scanner = await startScanner(el('scan-video'), { onCode: (g) => { dlg.close(); handleScan(g); } });
-    if (!dlg.open) { stopScanner(); return; }
+    let sess = null;
+    const cam = await startScanner(el('scan-video'), { view: dlg.querySelector('.scan-view'), onFrame: (r) => sess?.frame(r) });
+    if (!dlg.open) { cam.stop(); return; }
+    scanner = cam;
     el('scan-torch').hidden = !scanner.torch;   // torch only where the camera offers one
-    scanHint('Hold the barcode inside the box');
+    // v0.4.2: red until the same code is read twice AND found in a store file (green); orange when it's read
+    // but not trusted. The camera stays open until green is accepted (tap or ~3 s), Close, or M12 (hide/route).
+    sess = scanSession = Scan.createScanSession({
+      store: 'Wegmans',
+      resolve: resolveScan,
+      onState: (s) => { if (scanSession !== sess) return; scanGuide(s.state); scanHint(s.hint); },
+      onPending: () => { if (scanSession === sess) scanHint(Scan.CHECKING_HINT); },
+      onLock: () => { Scan.buzz(); Scan.ding(scanAudio); },
+      onAccept: (gtin) => { if (scanSession === sess) acceptScan(gtin); },
+    });
   } catch (err) {
     const { cameraError } = await import('./scanner.js').catch(() => ({ cameraError: () => 'Couldn\'t start the camera' }));
     scanHint(cameraError(err), 'error');
   }
+}
+
+/** v0.4.2: is a scanned code in a store file? The selected store first, then the others (the same search as handleScan). */
+function resolveScan(gtin) {
+  if (!feed) return null;
+  const hit = Scan.findProduct(feed.catalog, gtin, shop.store);
+  if (hit) return { name: hit.item.name, where: 'here' };
+  if ((feedSet?.stores?.length ?? 0) < 2) return null;
+  return lookupElsewhere(gtin).then((o) => (o ? { name: o.name, where: 'elsewhere' } : null), () => null);
+}
+
+/** Green was accepted: remember it for Recent scans, close the camera and do what a scan does. */
+function acceptScan(gtin) {
+  try { Scan.saveHistory(Scan.pushHistory(Scan.loadHistory(), gtin)); } catch { /* storage blocked: no recents */ }
+  const dlg = el('scan-sheet');
+  if (dlg.open) dlg.close();   // the close listener stops the camera
+  handleScan(gtin);
 }
 
 /** Another store's file, decoded once into a small UPC lookup (names and SKUs only). */
@@ -1863,16 +1915,10 @@ async function handleScan(gtin) {
     const key = shop.store;
     const hit = Scan.findProduct(feed.catalog, gtin, key);
     if (hit) { await scannedHere(hit.item); return; }
-    if ((feedSet?.stores?.length ?? 0) > 1) UI.toast('Looking it up…', null, 15000);
+    // v0.4.2: only codes found during the scan are accepted, and other stores' lookups are cached by then.
     const other = await lookupElsewhere(gtin);
     if (other) { scannedElsewhere(other, key); return; }
-    el('toast').hidden = true;   // drop the "Looking it up…" toast
-    const pick = await confirmDialog({
-      title: Scan.UNKNOWN_CODE,
-      actions: [{ label: 'Close', value: 'cancel', kind: 'secondary' }, { label: 'Type a name', value: 'type', kind: 'primary' }],
-      initial: 'type',
-    });
-    if (pick === 'type') { if (isDesk()) el('quick-name').focus(); else openSheet(); }
+    UI.toast(Scan.UNKNOWN_CODE);   // the feed changed under an accepted scan (rare); nothing is added
   } finally { scanBusy = false; }
 }
 
@@ -1911,6 +1957,11 @@ function bindScan() {
   el('scan-fab').addEventListener('click', openScan);
   const dlg = el('scan-sheet');
   dlg.addEventListener('close', stopScanner);
+  // v0.4.2: tap the camera view while the guide is green to add it now (the torch button keeps its own job).
+  dlg.querySelector('.scan-view').addEventListener('click', (e) => {
+    if (e.target.closest('#scan-torch')) return;
+    scanSession?.accept();
+  });
   el('scan-torch').addEventListener('click', async () => {
     const b = el('scan-torch'); const on = b.getAttribute('aria-pressed') !== 'true';
     if (await scanner?.setTorch(on)) b.setAttribute('aria-pressed', String(on));

@@ -57,3 +57,10 @@ It prints `PASS`/`FAIL` lines and exits 1 if anything fails:
   and a simulated `visibilitychange` (hidden) both end the MediaStream track (`readyState` is `ended`), close
   the scan sheet, and let Scan reopen with a fresh live track.
   A priced line that is already checked off is unchecked and its quantity goes up by one, with Undo restoring both.
+
+### v0.4.2
+- The scan sheet now stays open until the green guide is tapped or about 3 s pass; checks: the guide turns green with "Found <name>",
+  it is still open 2 s later, a tap on the camera view accepts at once, and one `vibrate(50)` plus one ding oscillator per lock
+  (spied in the page). An unknown code goes orange ("Not in Wegmans' online catalog, try again"), stays open, adds nothing, and Close
+  ends the track. Recent scans show in the empty add box (desktop) and the add sheet's Item field (phone), newest first, without
+  codes the open store doesn't sell, and not on Shop search.

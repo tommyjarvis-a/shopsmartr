@@ -11,8 +11,8 @@ const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 const json = (f) => JSON.parse(read(f));
 const P = (name, category, department = 'Dairy', sku = name) => ({ name, category, department, sku });
 
-test('version 0.4.1-alpha in version.js, package.json and the CHANGELOG (alpha)', () => {
-  assert.equal(VERSION, '0.4.1-alpha');
+test('version 0.4.x-alpha in version.js, package.json and a 0.4.1-alpha CHANGELOG section (or later)', () => {
+  assert.match(VERSION, /^0\.4\.\d+-alpha(\.\d+)?$/);   // exact version is checked in v042.test.mjs
   assert.equal(json('package.json').version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.4\.1-alpha\]/);
   assert.match(read('CHANGELOG.md'), /\(alpha\)/);
