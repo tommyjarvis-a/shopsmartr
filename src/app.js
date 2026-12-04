@@ -19,6 +19,7 @@ import { makeDecoder } from './pricefeed.js';
 import * as UI from './ui.js';
 import { initRecipes, RX_STORE_KEY } from './rx.js';
 import * as SW from './storeswitch.js';
+import * as Scan from './scan.js';
 import * as Imp from './importer.js';
 import { watchTabbar } from './layout.js';
 
@@ -1766,9 +1767,151 @@ async function switchToStore(key) {
   } finally { switching = false; renderShopAt(); }
 }
 
+// ---------- v0.4.0: Scan a barcode ----------
+let scanner = null;        // the running camera (scanner.js), while the scan sheet is open
+let scanBusy = false;      // a scan is being looked up / asked about
+const elsewhere = new Map();   // store key -> compact UPC lookup of another store's file (built on a miss, kept for the session)
+const isDesk = () => matchMedia('(min-width: 768px)').matches;
+
+function scanHint(text, kind = '') { UI.setStatus(el('scan-hint'), text, kind); }
+function stopScanner() { try { scanner?.stop(); } catch { /* already stopped */ } scanner = null; el('scan-torch').hidden = true; }
+
+async function openScan() {
+  if (scanBusy) return;
+  if (!feed) { UI.toast(Scan.SCAN_LOCKED); location.hash = '#shop'; return; }
+  const dlg = el('scan-sheet');
+  scanHint('Starting the camera…');
+  el('scan-torch').hidden = true; el('scan-torch').setAttribute('aria-pressed', 'false');
+  dlg.showModal();
+  try {
+    const { startScanner } = await import('./scanner.js');
+    if (!dlg.open) return;
+    scanner = await startScanner(el('scan-video'), { onCode: (g) => { dlg.close(); handleScan(g); } });
+    if (!dlg.open) { stopScanner(); return; }
+    el('scan-torch').hidden = !scanner.torch;   // torch only where the camera offers one
+    scanHint('Hold the barcode inside the box');
+  } catch (err) {
+    const { cameraError } = await import('./scanner.js').catch(() => ({ cameraError: () => 'Couldn\'t start the camera' }));
+    scanHint(cameraError(err), 'error');
+  }
+}
+
+/** Another store's file, decoded once into a small UPC lookup (names and SKUs only). */
+async function lookupElsewhere(gtin) {
+  for (const s of feedSet?.stores ?? []) {
+    if (s.key === shop.store) continue;
+    let look = elsewhere.get(s.key);
+    if (!look) {
+      try { const res = await openStoreFeed(s.key); if (!res) continue; look = Scan.compactLookup(res.catalog); elsewhere.set(s.key, look); } catch { continue; }
+    }
+    const hit = look.find(gtin);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** The catalog row of a priced list line's SKU at the selected store (for the "same kind of product" check). */
+function productOfLine(line) {
+  const key = `${line.priced?.chain}:${line.priced?.storeNo}`;
+  const idx = C.skuIndex(feed.catalog, key);
+  const i = idx?.get(String(line.priced?.sku));
+  return i === undefined ? null : C.getItem(feed.catalog, i);
+}
+
+function bumpLine(line, name) {
+  const qty = Math.min(L.MAX_QTY, Math.round(((line.qty ?? 1) + 1) * 1000) / 1000);
+  commit(L.updateItem(state, line.id, { qty }));
+  UI.toast(`${name}: now ${L.formatQty({ qty, unit: line.unit })} on your list`);
+}
+
+/** Replace keeps the line's quantity, unit, notes, recipe link and place in the list; Undo puts the old line back. */
+function replaceLine(old, input) {
+  const fresh = { id: old.id, ...L.cleanItemInput({ ...input, qty: old.qty, unit: old.unit, notes: old.notes, recipe: old.recipe, covers: old.covers }), checked: Boolean(old.checked) };
+  expandFor(fresh);
+  commit({ ...state, items: state.items.map((it) => (it.id === old.id ? fresh : it)) });
+  UI.toast(`Replaced ${old.name} with ${fresh.name}`, () => {
+    commit({ ...state, items: state.items.map((it) => (it.id === old.id ? old : it)) });
+  }, 8000);
+}
+
+async function askReplace(line, product) {
+  return confirmDialog({
+    title: `Replace '${line.name}' with '${product}'?`,
+    actions: [{ label: 'Add separately', value: 'add', kind: 'secondary' }, { label: 'Replace', value: 'replace', kind: 'primary' }],
+    initial: 'replace', returnFocus: isDesk() ? el('scan-btn') : el('scan-fab'),
+  });
+}
+
+async function handleScan(gtin) {
+  if (!feed || scanBusy) return;
+  scanBusy = true;
+  try {
+    const key = shop.store;
+    const hit = Scan.findProduct(feed.catalog, gtin, key);
+    if (hit) { await scannedHere(hit.item); return; }
+    if ((feedSet?.stores?.length ?? 0) > 1) UI.toast('Looking it up…', null, 15000);
+    const other = await lookupElsewhere(gtin);
+    if (other) { scannedElsewhere(other, key); return; }
+    el('toast').hidden = true;   // drop the "Looking it up…" toast
+    const pick = await confirmDialog({
+      title: Scan.UNKNOWN_CODE,
+      actions: [{ label: 'Close', value: 'cancel', kind: 'secondary' }, { label: 'Type a name', value: 'type', kind: 'primary' }],
+      initial: 'type',
+    });
+    if (pick === 'type') { if (isDesk()) el('quick-name').focus(); else openSheet(); }
+  } finally { scanBusy = false; }
+}
+
+/** The scanned product is sold at the selected store: bump, ask to replace a similar line, or add it priced. */
+async function scannedHere(it) {
+  const f = C.pricedFields(feed.catalog, it, data.byId);
+  const same = Scan.sameProductLine(state.items, { sku: it.sku, chain: it.chain, storeNo: it.storeId, storeKey: shop.store });
+  if (same) { bumpLine(same, it.name); return; }
+  const sim = Scan.similarLine(state.items, it, productOfLine);
+  if (sim) {
+    const pick = await askReplace(sim, it.name);
+    if (pick === 'cancel') return;
+    if (pick === 'replace') { replaceLine(sim, { name: it.name, storeId: f.storeId, priced: f.priced }); return; }
+  }
+  const next = L.addItem(state, { name: it.name, qty: 1, unit: '', storeId: f.storeId, priced: f.priced });
+  expandFor(next.items[next.items.length - 1]);
+  commit(next);
+  UI.toast(L.addedText(next.items[next.items.length - 1]));
+}
+
+/** Known product, but not in the selected store's file: add it flagged "Not sold at <store>" (no price). */
+function scannedElsewhere(p, key) {
+  const [chain, storeNo] = key.split(':');
+  const storeName = SW.storeName(key, data.byId);
+  const same = Scan.sameProductLine(state.items, { sku: p.sku, chain, storeNo, storeKey: key });
+  if (same) { bumpLine(same, p.name); return; }
+  const next = L.addItem(state, { name: p.name, qty: 1, unit: '', storeId: data.byId[SW.dirIdOf(key)] ? SW.dirIdOf(key) : '',
+    noMatch: { storeKey: key, storeNo, chain, store: storeName, sku: p.sku, was: null } });
+  expandFor(next.items[next.items.length - 1]);
+  commit(next);
+  UI.toast(`${p.name}: ${L.noMatchText(next.items[next.items.length - 1])}`);
+}
+
+function bindScan() {
+  el('scan-btn').addEventListener('click', openScan);
+  el('scan-fab').addEventListener('click', openScan);
+  const dlg = el('scan-sheet');
+  dlg.addEventListener('close', stopScanner);
+  el('scan-torch').addEventListener('click', async () => {
+    const b = el('scan-torch'); const on = b.getAttribute('aria-pressed') !== 'true';
+    if (await scanner?.setTorch(on)) b.setAttribute('aria-pressed', String(on));
+  });
+  // The mobile Scan pill sits just left of "Add item", whatever that button's width is in the current theme/font.
+  const fab = el('fab');
+  const fit = () => { if (fab.offsetWidth) document.body.style.setProperty('--fab-add-w', `${fab.offsetWidth}px`); };
+  try { new ResizeObserver(fit).observe(fab); } catch { /* old browser: the CSS fallback width is used */ }
+  fit();
+}
+
 async function initPrices() {
   bindShop();
   bindShopAt();
+  bindScan();
   el('unlock-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const input = el('unlock-pass');

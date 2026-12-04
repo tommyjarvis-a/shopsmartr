@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { webcrypto, randomBytes } from 'node:crypto';
+import { checkDigit, expandUpcE } from '../../src/scan.js';
 
 export const REPO = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -20,6 +21,17 @@ async function encryptV1(obj, passphrase) {
   const b64 = (u) => Buffer.from(u).toString('base64');
   return { v: 1, kdf: 'PBKDF2-SHA256', iter, alg: 'AES-GCM-256', aad, salt: b64(salt), iv: b64(iv), ct: b64(ct) };
 }
+
+// Made-up barcodes (valid check digits). Each store file uses a different feed shape, as the app must read all three:
+// #90 has `upcs` on every item (shopsmartr-data 0.6.0), #4 only `upc` (feeds before 0.6.0), #25 `upcs` only when >1.
+const A = (b11) => `00${b11}${checkDigit(b11)}`;
+export const CODES = {
+  milk: A('07789094427'), milk2: A('07789094428'), bananas: '00204011000008', brie: A('07789055555'),
+  oj: `00${expandUpcE('04252614')}`, pasta: A('07789070001'), roses: A('07789070002'), unknown: A('01234567890'),
+};
+const CODES_OF = { 94427: [CODES.milk, CODES.milk2], 92685: [CODES.bananas], 55555: [CODES.brie], 31111: [CODES.oj], 70001: [CODES.pasta], 70002: [CODES.roses] };
+const CATEGORY = { 94427: 'Milk', 92685: 'Bananas', 55555: 'Brie', 31111: 'Orange Juice', 70001: 'Pasta', 70002: 'Roses' };
+const codesFor = (store, sku) => { const c = CODES_OF[sku]; if (store === 4) return { upc: c[0] }; if (store === 90 || c.length > 1) return { upc: c[0], upcs: c }; return { upc: c[0] }; };
 
 export async function buildSite({ site = process.env.E2E_SITE || join(tmpdir(), 'shopsmartr-e2e', 'site') } = {}) {
 const SITE = resolve(site);
@@ -45,7 +57,7 @@ const base = [
 ];
 const mk = (store) => ({ schema: 'shopsmartr.prices/2', asOf: '2026-12-01T12:00:00Z',
   stores: [{ chain: 'wegmans', storeId: String(store), name: `Wegmans #${store}`, aisleOrder: AIS[store] }],
-  items: base.filter((b) => b[3][store]).map(([sku, name, price, aisles, department, size]) => ({ chain: 'wegmans', storeId: String(store), sku, name: `${name}`, price: store === 4 && sku === '94427' ? 3.09 : price, aisle: aisles[store], department, size, unit: 'ea', unitPriceText: null, soldByWeight: false, onSale: false })) });
+  items: base.filter((b) => b[3][store]).map(([sku, name, price, aisles, department, size]) => ({ chain: 'wegmans', storeId: String(store), sku, name: `${name}`, price: store === 4 && sku === '94427' ? 3.09 : price, aisle: aisles[store], department, size, unit: 'ea', unitPriceText: null, soldByWeight: false, onSale: false, category: CATEGORY[sku], ...codesFor(store, sku) })) });
 for (const [store, file] of [[90, 'prices.enc'], [4, 'prices-4.enc'], [25, 'prices-25.enc']]) {
   writeFileSync(`${SITE}/data/${file}`, JSON.stringify(await encryptV1(mk(store), PASS)));
 }

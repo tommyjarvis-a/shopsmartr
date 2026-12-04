@@ -2,6 +2,47 @@
 
 All notable changes to Happy Wife Helper (formerly ShopSmartR; the repo keeps the shopsmartr name). This project is in **alpha**; data and UI may change.
 
+## [0.4.0-alpha] - 2026-12-03 (alpha)
+
+Scan a barcode to add it to the list. Everything runs on the device; the camera picture never leaves it.
+
+### Added
+- **Scan, next to Add.** The only new control on the List: a **Scan** button beside Add (desktop) and a small Scan pill beside
+  "Add item" (phone). It opens the camera in a sheet with a guide box. The camera closes on the first good read. There is no typed
+  barcode entry anywhere. A **Light** (torch) button appears inside the camera view only on phones that support it.
+- **What a scan does** (at the store you shop at):
+  - Already on the list (same product): the quantity goes up by one, no question.
+  - Looks like a line you have, such as a typed "milk" for Wegmans Whole Milk, or 1% Milk when you scan Whole Milk: asks
+    **"Replace 'milk' with 'Wegmans Vitamin D Whole Milk'?"** with **Replace** / **Add separately**. Replace keeps the quantity,
+    notes and place in the list, and the toast has Undo. Unrelated items never ask (tests cover "butter" vs Peanut Butter,
+    "cream" vs Ice Cream, "milk" vs Almond Milk or a Milk Chocolate bar, "chips" vs Chocolate Chip Cookies and others).
+  - Otherwise it is added, priced, like picking it from the Shop tab.
+  - Sold at another of the three stores but not this one: added with the red **"Not sold at <store>"** flag, like a store switch.
+  - Not in any store file: **"Not in Wegmans' online catalog"**, with **Type a name** (the normal add-item box).
+  - Prices locked: Scan says **"Unlock prices to scan"**.
+- **Codes:** UPC-A, UPC-E, EAN-13 and EAN-8, checked by their check digit and compared as 14-digit GTINs (UPC-E is expanded).
+  Random-weight deli and produce labels (starting with 2) match by their item number and are priced at the item's usual
+  approximate weight, since the label's own price is not read.
+- **Decoder:** Android Chrome uses the browser's built-in barcode reader. Everywhere else (iPhone, desktop) uses a small vendored
+  copy of ZXing's 1D retail readers (`src/vendor/zxing-upcean.js`, 64 KB, 16 KB gzipped, Apache-2.0, `src/vendor/LICENSE-zxing.txt`),
+  loaded only when you first tap Scan, served from the app's own site. It includes a fix for ZXing-js 0.23.0's broken UPC-E reader.
+  No WebAssembly and no workers are used, and the **CSP is unchanged**.
+- The barcode index is built the first time you scan (not at start-up). The other stores' files are opened only when a code isn't
+  at your store, so "Not sold here" can be told apart from "not in the catalog".
+
+### Data
+- Works with every feed shape: `upcs` when present and not empty, else `[upc]`. That covers today's feed (only `upc`), shopsmartr-data
+  0.6.0 (`upcs` on every item) and a later "`upcs` only when there is more than one" feed.
+
+### Compatibility
+- No new saved fields: scanned lines are ordinary priced or "Not sold at" lines. Storage stays `shopsmartr:v1`, a v0.2.6 save loads
+  unchanged, and Save list / Restore are unchanged.
+
+### Tests
+- test/v040.test.mjs: code normalization and check digits, UPC-E layouts, weighted labels, all three feed shapes, the lazy index, the
+  vendored decoder on drawn barcodes, the native-reader choice, replace-prompt positives and negatives, line picking, other-store
+  lookup, old saves, the UI rules and the exact CSP. `tools/e2e/scan.mjs` drives Chrome with a fake camera showing generated barcodes.
+
 ## [0.3.0-alpha] - 2026-12-02 (alpha)
 
 Three stores. Happy Wife Helper now prices at **Wegmans Transit Rd. (#90, as before)**, **Fairport Rd. (#4, East Rochester)** and

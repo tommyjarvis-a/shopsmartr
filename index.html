@@ -150,6 +150,7 @@
           <label class="sr-only" for="quick-store">Store</label>
           <select class="chip chip-select" id="quick-store" name="storeId" data-store-select></select>
           <button type="submit" class="btn btn-primary btn-sm">Add</button>
+          <button type="button" class="btn btn-secondary btn-sm scan-btn" id="scan-btn" data-needs-feed hidden>Scan</button>
         </form>
         <div class="suggest" id="quick-sug" role="listbox" aria-label="Price suggestions" hidden></div>
         </div>
@@ -347,6 +348,7 @@
     </aside>
 
     <button type="button" class="fab" id="fab"><svg class="icon"><use href="#i-plus"/></svg>Add item</button>
+    <button type="button" class="fab fab-scan" id="scan-fab" data-needs-feed hidden>Scan</button>
 
     <div class="tb-break" id="tb-break" hidden><h3 class="sr-only">Store totals</h3><div id="tb-break-rows"></div></div>
     <div class="totalbar" id="totalbar" hidden>
@@ -474,6 +476,19 @@
         <button type="submit" class="btn btn-primary" id="load-confirm" value="ok"></button>
       </div>
     </form>
+  </dialog>
+
+  <dialog class="sheet scan-sheet" id="scan-sheet" aria-labelledby="scan-title">
+    <div class="sheet-head">
+      <h2 id="scan-title">Scan a barcode</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <div class="scan-view">
+      <video id="scan-video" muted playsinline autoplay></video>
+      <span class="scan-guide" aria-hidden="true"></span>
+      <button type="button" class="btn btn-secondary btn-sm scan-torch" id="scan-torch" aria-pressed="false" hidden>Light</button>
+    </div>
+    <p class="scan-hint" id="scan-hint" role="status" aria-live="polite"></p>
   </dialog>
 
   <dialog class="sheet sheet-dialog confirm-dlg" id="confirm-dlg" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body">

@@ -122,6 +122,10 @@ a "Shop at" switch that re-prices and re-aisles lines by SKU; without `stores` n
 store file is decrypted at a time. Each file's `stores[0].aisleOrder` (aisle name to walk-order position)
 comes from Wegmans' `/api/stores`.
 
+**Barcode scan (v0.4.0).** Items may carry `upcs` (GTIN-14 strings) and/or `upc`; the app reads `upcs` when it is a non-empty
+array, else `[upc]`. Scan (List, next to Add) uses the browser's `BarcodeDetector` where it reads EAN/UPC (Android Chrome) and
+otherwise the vendored ZXing 1D readers in `src/vendor/` (see its README for the license and how it is rebuilt).
+
 `src/prices.js` matches `decryptJSON` in the private `shopsmartr-data` repo exactly:
 
 - Envelope v1 `{ "v": 1, "kdf": "PBKDF2-SHA256", "iter": 600000, "alg": "AES-GCM-256", "aad": "shopsmartr.prices.enc/v1", "salt", "iv", "ct" }`
@@ -151,4 +155,5 @@ account or token that has the `workflow` scope.
 
 ## License
 
-MIT (see `LICENSE`). Steven can change the license at any time.
+MIT (see `LICENSE`). Steven can change the license at any time. `src/vendor/zxing-upcean.js` is Apache-2.0
+(`src/vendor/LICENSE-zxing.txt`).

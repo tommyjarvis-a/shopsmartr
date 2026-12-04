@@ -20,7 +20,7 @@ const lidx = (...names) => R.listIndex(names.map((name, i) => ({ id: `i${i}`, na
 const onList = (base, ...names) => R.onListItem(ing(base), lidx(...names))?.name ?? null;
 
 test('version 0.2.6-alpha.1+ in version.js, package.json and the CHANGELOG', () => {
-  assert.match(VERSION, /^0\.(2\.6-alpha\.[1-9]\d*|3\.\d+-alpha(\.\d+)?)$/);
+  assert.match(VERSION, /^0\.(2\.6-alpha\.[1-9]\d*|[34]\.\d+-alpha(\.\d+)?)$/);
   assert.equal(JSON.parse(read('package.json')).version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.2\.6-alpha\.1\]/);
 });

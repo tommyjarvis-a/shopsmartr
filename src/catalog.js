@@ -41,6 +41,23 @@ const STR_COLS = ['sku', 'name', 'brand', 'size', 'unit', 'unitPriceText', 'sale
 /** Prices at or above this are treated as bad rows (matches the list's limit). */
 export const MAX_PRICE = 1e6;
 
+/**
+ * v0.4.0: a feed row's barcodes as GTIN-14 strings: `upcs` when it is a non-empty array (feed 0.6.0+), else the single
+ * `upc` (older feeds, or a feed that writes `upcs` only for items with several codes). 8/12/13-digit codes are
+ * left-padded; anything else is dropped. [] when there are none.
+ */
+export function upcsOf(raw) {
+  const src = Array.isArray(raw?.upcs) && raw.upcs.length ? raw.upcs : (raw?.upc != null && raw.upc !== '' ? [raw.upc] : []);
+  const out = [];
+  for (const v of src.slice(0, 40)) {
+    const t = typeof v === 'number' && Number.isInteger(v) ? String(v) : (typeof v === 'string' ? v.trim() : '');
+    if (!/^\d+$/.test(t) || ![8, 12, 13, 14].includes(t.length)) continue;
+    const g = t.padStart(14, '0');
+    if (!out.includes(g)) out.push(g);
+  }
+  return out;
+}
+
 /** Accepts v1 and v2 documents; drops rows without a name or price, and duplicate SKUs/UPCs. */
 export function normalizeDoc(doc) {
   if (!doc || typeof doc !== 'object' || !Array.isArray(doc.items)) throw new Error('Not a price document');
@@ -53,6 +70,7 @@ export function normalizeDoc(doc) {
   const deptIdx = new Map();
   const N = doc.items.length;
   const cols = Object.fromEntries(STR_COLS.map((c) => [c, []]));
+  const upcCol = [];   // v0.4.0: "gtin gtin ..." per row (or null); the scan index is built from it on the first scan
   const price = new Float64Array(N); const regular = new Float64Array(N); const unitPrice = new Float64Array(N);
   const approxLb = new Float64Array(N); const flags = new Uint8Array(N);
   const dept = new Uint16Array(N); const store = new Uint16Array(N);
@@ -66,7 +84,8 @@ export function normalizeDoc(doc) {
     const chain = str(raw.chain, 40) ?? stores[0]?.chain ?? 'store';
     const sid = str(raw.storeId, 40) ?? stores[0]?.storeId ?? '';
     const sku = str(raw.sku, 40) ?? str(raw.productID, 40);
-    const dupKey = `${chain}:${sid}:${str(raw.upc, 40) ? `u${raw.upc}` : sku ? `s${sku}` : `n${name}`}`;
+    const upcs = upcsOf(raw);
+    const dupKey = `${chain}:${sid}:${upcs.length ? `u${upcs[0]}` : str(raw.upc, 40) ? `u${raw.upc}` : sku ? `s${sku}` : `n${name}`}`;
     if (seen.has(dupKey)) continue;
     seen.add(dupKey);
     const sk = `${chain}:${sid}`;
@@ -79,6 +98,7 @@ export function normalizeDoc(doc) {
     cols.sku.push(sku); cols.name.push(name); cols.brand.push(str(raw.brand, 80)); cols.size.push(str(raw.size, 40)); cols.unit.push(str(raw.unit, 20));
     cols.unitPriceText.push(str(raw.unitPriceText, 40)); cols.saleText.push(str(raw.saleText, 80));
     cols.aisle.push(str(raw.aisle, 40)); cols.category.push(str(raw.category, 80));
+    upcCol.push(upcs.length ? upcs.join(' ') : null);
     price[n] = p; regular[n] = reg ?? NaN; unitPrice[n] = cents(num(raw.unitPrice)) ?? NaN;
     approxLb[n] = num(raw.approxWeightLb) ?? NaN;
     flags[n] = (sale ? ON_SALE : 0) | (raw.soldByWeight ? BY_WEIGHT : 0);
@@ -92,7 +112,7 @@ export function normalizeDoc(doc) {
   const departments = deptNames.map((name, i) => ({ name, count: counts[i] })).sort((a, b) => (a.name < b.name ? -1 : 1));
   return {
     schema, asOf: str(doc.asOf), stores, deptNames, departments, n,
-    cols: { ...cols, price: price.slice(0, n), regular: regular.slice(0, n), unitPrice: unitPrice.slice(0, n), approxLb: approxLb.slice(0, n), flags: flags.slice(0, n), dept: dept.slice(0, n), store: store.slice(0, n) },
+    cols: { ...cols, upc: upcCol, price: price.slice(0, n), regular: regular.slice(0, n), unitPrice: unitPrice.slice(0, n), approxLb: approxLb.slice(0, n), flags: flags.slice(0, n), dept: dept.slice(0, n), store: store.slice(0, n) },
   };
 }
 
