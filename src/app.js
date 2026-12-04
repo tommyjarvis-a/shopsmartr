@@ -1832,9 +1832,10 @@ function productOfLine(line) {
 }
 
 function bumpLine(line, name) {
-  const qty = Math.min(L.MAX_QTY, Math.round(((line.qty ?? 1) + 1) * 1000) / 1000);
-  commit(L.updateItem(state, line.id, { qty }));
-  UI.toast(`${name}: now ${L.formatQty({ qty, unit: line.unit })} on your list`);
+  const b = Scan.scanBump(line, name);
+  const prev = { qty: line.qty, checked: Boolean(line.checked) };
+  commit(L.updateItem(state, line.id, b.patch));
+  UI.toast(b.toast, b.undo ? () => { commit(L.updateItem(state, line.id, prev)); } : null, b.undo ? 8000 : undefined);
 }
 
 /** Replace keeps the line's quantity, unit, notes, recipe link and place in the list; Undo puts the old line back. */

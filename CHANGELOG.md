@@ -2,6 +2,29 @@
 
 All notable changes to Happy Wife Helper (formerly ShopSmartR; the repo keeps the shopsmartr name). This project is in **alpha**; data and UI may change.
 
+## [0.4.1-alpha] - 2026-12-03 (alpha)
+
+Patch for Tester's v0.4.0-alpha gate (ad9b2fd): one Low (L62) and the checked-line scan behaviour.
+
+### Changed
+- **Scanning a product that's already on the list, checked off, unchecks it and adds 1 to the quantity.** The toast
+  says **"Unchecked <item>, qty N"** and has Undo, which puts back both the checked state and the old quantity. An
+  open (unchecked) line still only goes up by one, with the same toast as before.
+
+### Fixed
+- **L62:** the L61 Banana Bread fix was too strict: "juice" no longer matched Apple Juice or Orange Juice, "oil" not
+  Vegetable Oil, "eggs" not Extra Large Eggs, and brand or variety words (Horizon Organic Whole Milk, Tropicana
+  Orange Juice, Lactose Free Milk) were also rejected. A prefix now only blocks a match when it is a food noun or
+  flavor that changes the item (banana, pumpkin, carrot, peanut, ice, almond, chocolate, and a short list like them),
+  or when the catalog category is a different kind of food. Extra words alone do not. "bread" still does not match
+  Banana Bread or Pumpkin Bread, "cake" not Carrot Cake, "butter" not Peanut Butter, "cream" not Ice Cream, "milk"
+  not Almond Milk or a Milk Chocolate bar. A priced Sandwich Bread line is no longer offered as a replace when you
+  scan Banana Bread (same category, different SKU).
+
+### Tests
+- test/v041.test.mjs: table-driven typed and priced match/reject cases (both directions), uncheck-and-bump plus Undo
+  on a checked line. `tools/e2e/scan.mjs` scans a checked priced line, checks the toast, quantity, checked state and Undo.
+
 ## [0.4.0-alpha] - 2026-12-03 (alpha)
 
 Scan a barcode to add it to the list. Everything runs on the device; the camera picture never leaves it.

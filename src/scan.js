@@ -1,7 +1,8 @@
-// v0.4.0: barcode scan -> catalog row. Pure functions (no DOM, no camera); the camera lives in scanner.js.
+// v0.4.1: barcode scan -> catalog row. Pure functions (no DOM, no camera); the camera lives in scanner.js.
 // Codes are compared as GTIN-14: UPC-A (12), EAN-13 (13), EAN-8 (8) and expanded UPC-E, left-padded with zeros,
 // which is how the feed stores them (`upcs`, or the older single `upc`).
 import { tokenize, getItem, storeKey } from './catalog.js';
+import { formatQty, MAX_QTY } from './list.js';
 
 /** GS1 check digit is right (any GTIN length). */
 export function gtinCheckOk(code) {
@@ -108,27 +109,31 @@ export function findProduct(cat, gtin, key = '') {
 const STOP = new Set(('a an and or of the to for with in on at by each per pack ct oz lb lbs g kg ml l fl gal qt pt pk count sold '
   + 'wegmans organic fresh large small medium new gallon gallons dozen bunch bag bags box boxes jar jars can cans bottle bottles loaf half some').split(' '));
 const words = (s) => tokenize(s).filter((t) => t.length >= 3 && !STOP.has(t) && !/^\d/.test(t));
-// Variety words: they describe the same food (Whole Milk is milk, Sandwich Bread is bread, Brown Eggs are eggs).
-// Any other word in front of the head is a modifier and means a different item (Banana Bread is not bread,
-// Peanut Butter is not butter, Ice Cream is not cream), unless the typed line also has that word.
-const VARIETY = new Set('vitamin original unsalted salted creamy crunchy smooth reduced jumbo mixed'.split(' '));
-const PLAIN = {
-  milk: new Set('whole skim reduced vitamin fat low original'.split(' ')),
-  bread: new Set('sandwich white wheat sliced italian french rye sourdough'.split(' ')),
-  cream: new Set('heavy whipping'.split(' ')),
-  eggs: new Set('brown white jumbo'.split(' ')),
-  cheese: new Set('sharp mild shredded sliced grated aged cheddar swiss american mozzarella parmesan'.split(' ')),
-  chips: new Set('bbq barbecue potato kettle ridged salted'.split(' ')),
-  berries: new Set('mixed'.split(' ')),
-  butter: new Set('creamy crunchy smooth unsalted salted whipped'.split(' ')),
-};
+// Food nouns / flavors that, in front of the head word, make a different item (Banana Bread is not bread,
+// Peanut Butter is not butter, Ice Cream is not cream, Almond Milk is not milk). Extra words that are not
+// on this list (brands, "lactose free", "extra large", "vegetable", "orange") do not, by themselves, reject.
+// A typed line that also contains the prefix ("banana bread", "peanut butter") still matches.
+const FOOD_MOD = new Set(('banana pumpkin zucchini carrot peanut almond cashew hazelnut pistachio sunflower '
+  + 'oat soy coconut rice ice sour whipped cream chocolate cookie cottage corn goat').split(' '));
+// Aisle-like department/category words: having only these does not mean the catalog category "differs".
+const GENERIC_DEPT = new Set('dairy grocery bakery produce frozen household deli meat seafood pantry beverage beverages drinks snacks floral'.split(' '));
 // singular/plural folding ("banana" ~ "bananas", "berry" ~ "berries")
 const forms = (t) => [t, `${t}s`, `${t}es`, t.endsWith('ies') ? `${t.slice(0, -3)}y` : null, t.endsWith('y') ? `${t.slice(0, -1)}ies` : null,
   t.endsWith('es') ? t.slice(0, -2) : null, t.endsWith('s') ? t.slice(0, -1) : null].filter(Boolean);
 const has = (set, t) => forms(t).some((f) => set.has(f));
-const plainOf = (head) => { for (const f of forms(head)) if (PLAIN[f]) return PLAIN[f]; return null; };
-/** A word in front of `head` that the line doesn't also use turns it into a different product. Variety/plain words don't. */
-const isModifier = (prev, head) => Boolean(prev) && !VARIETY.has(prev) && !plainOf(head)?.has(prev);
+const sameWord = (a, b) => forms(a).includes(b) || forms(b).includes(a);
+/** True when a denylist word sits immediately before `head` in `nameW` and `allowed` doesn't also have it. */
+const prefixBlocks = (nameW, head, allowed) => nameW.some((x, i) => i > 0 && sameWord(x, head) && FOOD_MOD.has(nameW[i - 1]) && !has(allowed, nameW[i - 1]));
+/** Catalog category/department is a different kind of food from the typed line (Milk Alternatives vs "milk"). */
+function categoryDiffers(lineWords, product) {
+  const catW = words(product.category);
+  const deptW = words(product.department);
+  const specific = [...catW, ...deptW].filter((t) => !GENERIC_DEPT.has(t));
+  if (!specific.length) return false;
+  const catHead = catW.length && !GENERIC_DEPT.has(catW[catW.length - 1]) ? catW[catW.length - 1] : null;
+  if (!catHead) return false;
+  return !lineWords.some((t) => sameWord(t, catHead));
+}
 
 /** Where a product says what it IS: the last word of its category and department, and the last word of its name (also before a comma or " - "). */
 function headSpots(product) {
@@ -145,8 +150,10 @@ export function headWords(product) { return new Set(headSpots(product).map((s) =
 /**
  * A typed line without a price ("milk", "bananas") resembles a scanned product when every one of its words is in the
  * product's name/category/department AND at least one of them is a head word (what the product is) that isn't
- * turned into something else by a word the line doesn't have. So "milk" matches Whole Milk and "bread" matches
- * Sandwich Bread, but "bread" does not match Banana Bread, "apple" not Apple Juice, "butter" not Peanut Butter.
+ * turned into something else by a denylist prefix the line doesn't have, or whose catalog category is a
+ * different kind of food. So "milk" matches Whole Milk, Lactose Free Milk and Horizon Organic Whole Milk, "juice"
+ * matches Apple Juice, and "bread" matches Sandwich Bread, but "bread" does not match Banana Bread, "butter" not
+ * Peanut Butter, "milk" not Almond Milk.
  */
 export function typedLineMatches(line, product) {
   const w = words(line.name);
@@ -154,11 +161,10 @@ export function typedLineMatches(line, product) {
   const mine = new Set(w);
   const all = new Set([...words(product.name), ...words(product.category), ...words(product.department)]);
   if (!w.every((t) => has(all, t))) return false;
+  if (categoryDiffers(w, product)) return false;
   const spots = headSpots(product);
   const nameW = words(product.name);
-  // "bread" in "Banana Bread", "milk" in "Almond Milk": the name itself says it's another product, whatever the category says
-  const renamed = (t) => nameW.some((x, i) => i > 0 && forms(t).includes(x) && isModifier(nameW[i - 1], x) && !has(mine, nameW[i - 1]));
-  return w.some((t) => !renamed(t) && spots.some((s) => forms(t).includes(s.t) && (!s.prev || !isModifier(s.prev, s.t) || has(mine, s.prev))));
+  return w.some((t) => !prefixBlocks(nameW, t, mine) && spots.some((s) => sameWord(t, s.t) && (!s.prev || !FOOD_MOD.has(s.prev) || has(mine, s.prev))));
 }
 
 /**
@@ -171,7 +177,31 @@ export function pricedLineMatches(lineProduct, product) {
   const a = String(lineProduct.category ?? '').toLowerCase(); const b = String(product.category ?? '').toLowerCase();
   if (!a || a !== b) return false;
   const ha = headWords({ ...lineProduct, category: '', department: '' }); const hb = headWords({ ...product, category: '', department: '' });
-  return [...ha].some((t) => has(hb, t));
+  const shared = [...ha].filter((t) => has(hb, t));
+  if (!shared.length) return false;
+  // Same denylist as typed lines: Sandwich Bread must not be offered as a replace for Banana Bread.
+  const lineW = new Set(words(lineProduct.name));
+  const prodW = new Set(words(product.name));
+  const lineN = words(lineProduct.name);
+  const prodN = words(product.name);
+  return shared.some((h) => !prefixBlocks(lineN, h, prodW) && !prefixBlocks(prodN, h, lineW));
+}
+
+/**
+ * What scanning a product already on the list does to that line: quantity + 1, and if the line was
+ * checked off it is also unchecked. The toast has Undo only in the uncheck case.
+ */
+export function scanBump(line, name = line.name) {
+  const qty = Math.min(MAX_QTY, Math.round(((line.qty ?? 1) + 1) * 1000) / 1000);
+  const wasChecked = Boolean(line.checked);
+  const amt = formatQty({ qty, unit: line.unit });
+  return {
+    qty,
+    wasChecked,
+    patch: wasChecked ? { qty, checked: false } : { qty },
+    undo: wasChecked ? { qty: line.qty, checked: true } : null,
+    toast: wasChecked ? `Unchecked ${name}, qty ${amt}` : `${name}: now ${amt} on your list`,
+  };
 }
 
 /**

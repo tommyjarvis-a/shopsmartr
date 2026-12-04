@@ -56,3 +56,4 @@ It prints `PASS`/`FAIL` lines and exits 1 if anything fails:
   Fairport Rd. a scanned Brie bumps its "Not sold at" line; with a blank (no-barcode) camera, a hash change
   and a simulated `visibilitychange` (hidden) both end the MediaStream track (`readyState` is `ended`), close
   the scan sheet, and let Scan reopen with a fresh live track.
+  A priced line that is already checked off is unchecked and its quantity goes up by one, with Undo restoring both.

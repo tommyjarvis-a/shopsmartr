@@ -227,6 +227,39 @@ const trackState = (page) => page.evaluate(() => window.__scanTrack?.readyState 
   ok(errors.length === 0, `10: no console errors ${errors.join('|')}`);
   await ctx.close();
 }
+// ---------- 11. exact scan of a checked-off line: uncheck + bump, Undo restores both ----------
+{
+  const { ctx, page, errors } = await open(upc(CODES.milk));
+  await page.evaluate(() => {
+    localStorage.setItem('shopsmartr:shopStore:v1', 'wegmans:90');
+    const st = JSON.parse(localStorage.getItem('shopsmartr:v1'));
+    for (const i of st.items) {
+      if (i.priced?.sku === '94427') { i.checked = true; i.qty = 2; i.storeId = 'wegmans-90'; if (i.priced) i.priced.storeNo = '90'; }
+    }
+    localStorage.setItem('shopsmartr:v1', JSON.stringify(st));
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.goto(URL_ + '#list'); await page.waitForSelector('#scan-btn:not([hidden])');
+  await page.waitForFunction(() => {
+    const i = JSON.parse(localStorage.getItem('shopsmartr:v1')).items.find((x) => x.priced?.sku === '94427');
+    return i && i.checked === true && i.qty === 2;
+  });
+  await page.waitForFunction(() => (document.getElementById('shopat-label')?.textContent || '').trim() === 'Transit Rd.');
+  await scan(page);
+  const t = await toast(page, /Unchecked/);
+  ok(/Unchecked Whole Milk, qty 3/.test(t), `11: toast is "Unchecked Whole Milk, qty 3" (${t})`);
+  const after = (await list(page)).find((i) => i.priced?.sku === '94427');
+  ok(after.qty === 3 && after.checked === false, `11: unchecked and qty 2 -> 3 (qty ${after.qty}, checked ${after.checked})`);
+  await page.click('#toast-undo');
+  await page.waitForFunction(() => {
+    const i = JSON.parse(localStorage.getItem('shopsmartr:v1')).items.find((x) => x.priced?.sku === '94427');
+    return i && i.qty === 2 && i.checked === true;
+  });
+  const back = (await list(page)).find((i) => i.priced?.sku === '94427');
+  ok(back.qty === 2 && back.checked === true, '11: Undo restores checked state and qty 2');
+  ok(errors.length === 0, `11: no console errors ${errors.join('|')}`);
+  await ctx.close();
+}
 server.close();
 console.log(`screenshots in ${TMP}`);
 if (!process.env.E2E_KEEP) rmSync(PROFILE, { recursive: true, force: true });

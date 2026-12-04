@@ -41,10 +41,10 @@ const items = (variant) => {
 const docOf = (variant) => ({ schema: 'shopsmartr.prices/2', asOf: '2026-12-03T00:00:00Z', stores: [{ chain: 'wegmans', storeId: '90', name: 'Fake 90' }], items: items(variant) });
 const cat = C.normalizeDoc(docOf(2));
 
-test('version 0.4.0-alpha in version.js, package.json and the CHANGELOG (alpha)', () => {
-  assert.equal(VERSION, '0.4.0-alpha');
+test('version 0.4.x-alpha in version.js, package.json and a 0.4.0-alpha CHANGELOG section (or later)', () => {
+  assert.match(VERSION, /^0\.4\.\d+-alpha(\.\d+)?$/);
   assert.equal(json('package.json').version, VERSION);
-  assert.match(read('CHANGELOG.md'), /## \[0\.4\.0-alpha\]/);
+  assert.match(read('CHANGELOG.md'), /## \[0\.4\.0-alpha\]/);   // exact version is checked in v041.test.mjs
 });
 
 test('scan codes normalize to GTIN-14: UPC-A, EAN-13, EAN-8, UPC-E (8/7/6 digits); bad codes are refused', () => {
