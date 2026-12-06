@@ -26,13 +26,14 @@ test('version 0.2.6-alpha.1+ in version.js, package.json and the CHANGELOG', () 
 });
 
 // ---------- M11 ----------
-test('M11: CSP img-src is self, data:, blob: and only the feed image host; script hashes still pinned', () => {
+test('M11 (v0.4.4): CSP img-src is the feed host plus https: for imported dish photos; script hashes still pinned', () => {
   const html = read('index.html');
   const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
   const img = csp.split(';').map((s) => s.trim()).find((s) => s.startsWith('img-src'));
-  assert.equal(img, `img-src 'self' data: blob: ${IMG_HOSTS.map((h) => `https://${h}`).join(' ')}`);
+  assert.equal(img, `img-src 'self' data: blob: ${IMG_HOSTS.map((h) => `https://${h}`).join(' ')} https:`);
   assert.deepEqual([...IMG_HOSTS], ['images.wegmans.com']);
-  assert.ok(!/\bhttps:(?!\/\/)/.test(csp), 'no bare https: source anywhere');
+  assert.equal((csp.match(/\bhttps:(?!\/\/)/g) ?? []).length, 1, 'the one bare https: is the img-src one');
+  assert.match(csp, /connect-src 'self'(;|$)/, 'connections stay this site only');
   assert.ok(!/\*/.test(csp), 'no wildcards');
   for (const h of inlineScriptHashes(html)) assert.ok(csp.includes(h), `hash ${h} pinned`);
 });
@@ -45,17 +46,24 @@ test('M11: feedImage keeps only https photos on the allowed host', () => {
     assert.equal(feedImage(bad), null, String(bad).slice(0, 60));
   }
 });
-test('M11: an imported recipe never keeps a photo URL (JSON-LD, fragment payload, saved rows, backup rows, favorites)', async () => {
-  const tracker = 'https://tracker.example.net/pixel.gif?id=qa';
-  assert.equal(I.draftFromJsonLd({ '@type': 'Recipe', name: 'Pie', image: tracker, recipeIngredient: ['1 egg'] }).image, '');
-  assert.equal(I.parseRecipeText(JSON.stringify({ '@type': 'Recipe', name: 'Pie', image: [{ url: tracker }], recipeIngredient: ['1 egg'] })).image, '');
-  assert.equal(I.draftFromCompact({ v: 1, t: 'Pie', u: 'https://example-recipes.com/p', im: tracker, i: ['1 egg'], p: [] }).image, '', 'bookmarklet / Shortcut payload');
-  const row = I.cleanUserRecipe({ id: 'u-aaaaaa01', title: 'Old', image: tracker, lines: ['1 egg'], importedAt: NOW.toISOString() });
-  assert.equal(row.image, '', 'a v0.2.6 saved row with an image loses it on load');
-  assert.equal(I.prepareUserRecipes([{ ...row, image: tracker }])[0].image, null);
-  const favs = F.saveRecipe(F.emptyFavorites(), { id: 'u-aaaaaa01', title: 'Old', image: tracker, source: 'import' }, NOW);
-  assert.equal(favs.recipes[0].image, null);
-  const loaded = F.deserializeFavorites(JSON.stringify({ version: 1, items: [], meals: [], recipes: [{ id: 'u-aaaaaa01', title: 'Old', image: tracker, source: 'import', savedAt: NOW.toISOString() }, { id: '9', title: 'W', image: tracker, source: 'wegmans', savedAt: NOW.toISOString() }] }));
+test('M11 (v0.4.4): an imported recipe keeps only a public https photo URL (JSON-LD, fragment payload, saved rows, backup rows); favorites never carry it', async () => {
+  const ok = 'https://cdn.example-recipes.com/img/pie.jpg';
+  assert.equal(I.draftFromJsonLd({ '@type': 'Recipe', name: 'Pie', image: ok, recipeIngredient: ['1 egg'] }).image, ok);
+  assert.equal(I.parseRecipeText(JSON.stringify({ '@type': 'Recipe', name: 'Pie', image: [{ url: ok }], recipeIngredient: ['1 egg'] })).image, ok);
+  assert.equal(I.draftFromCompact({ v: 1, t: 'Pie', u: 'https://example-recipes.com/p', im: ok, i: ['1 egg'], p: [] }).image, ok, 'bookmarklet / Shortcut payload');
+  for (const bad of ['http://cdn.example-recipes.com/a.jpg', 'https://127.0.0.1/a.jpg', 'https://192.168.1.5/a.jpg', 'https://localhost/a.jpg', 'https://nas.local/a.jpg', 'https://intranet/a.jpg',
+    'https://cdn.example-recipes.com:8443/a.jpg', 'https://user:pw@cdn.example-recipes.com/a.jpg', 'javascript:alert(1)', 'data:image/gif;base64,R0lGOD', 'https://cdn.example-recipes.com/a b.jpg', 'https://cdn.example-recipes.com/a"onerror="x']) {
+    assert.equal(I.draftFromJsonLd({ '@type': 'Recipe', name: 'Pie', image: bad, recipeIngredient: ['1 egg'] }).image, '', bad);
+    assert.equal(I.draftFromCompact({ v: 1, t: 'Pie', im: bad, i: ['1 egg'], p: [] }).image, '', `payload ${bad}`);
+  }
+  const row = I.cleanUserRecipe({ id: 'u-aaaaaa01', title: 'Old', image: ok, lines: ['1 egg'], importedAt: NOW.toISOString() });
+  assert.equal(row.image, ok, 'a saved row keeps its photo URL (the existing image field)');
+  assert.equal(I.cleanUserRecipe({ ...row, image: 'http://cdn.example-recipes.com/a.jpg' }).image, '', 'a bad URL in a saved row or backup is dropped on load');
+  assert.equal(I.prepareUserRecipes([row])[0].image, ok);
+  assert.equal(I.prepareUserRecipes([{ ...row, image: 'https://127.0.0.1/a.jpg' }])[0].image, null);
+  const favs = F.saveRecipe(F.emptyFavorites(), { id: 'u-aaaaaa01', title: 'Old', image: ok, source: 'import' }, NOW);
+  assert.equal(favs.recipes[0].image, null, 'favorites never carry an imported photo');
+  const loaded = F.deserializeFavorites(JSON.stringify({ version: 1, items: [], meals: [], recipes: [{ id: 'u-aaaaaa01', title: 'Old', image: ok, source: 'import', savedAt: NOW.toISOString() }, { id: '9', title: 'W', image: ok, source: 'wegmans', savedAt: NOW.toISOString() }] }));
   assert.equal(loaded.recipes[0].image, null);
   assert.equal(loaded.recipes[1].image, null, 'a Wegmans snapshot only keeps an image on the feed host');
 });
@@ -67,12 +75,11 @@ test('M11: feed recipes keep Wegmans photos, other hosts are dropped', () => {
   assert.equal(out[0].image, 'https://images.wegmans.com/is/image/wegmanscsprod/RECIPE_1');
   assert.equal(out[1].image, null);
 });
-test('M11: the renderer passes imported recipes to photo() as placeholders, and the preview never builds an img', () => {
+test('M11 (v0.4.4): the renderer sends imported recipes through importedImage() and feed recipes through feedImage()', () => {
   const rx = read('src/rx.js');
-  assert.match(rx, /const src = imported \? null : feedImage\(url\);/);
-  assert.match(rx, /photo\(null, \{ imported: true \}\)/, 'import preview');
+  assert.match(rx, /const src = imported \? importedImage\(url\) : feedImage\(url\);/);
+  assert.match(rx, /photo\(d\.image, \{ imported: true \}\)/, 'import preview shows the draft photo');
   assert.equal((rx.match(/photo\(r\.image, \{[^}]*imported: isImp\(r\)/g) ?? []).length, 3, 'cards, Cook rows, detail hero');
-  assert.ok(!/photo\(d\.image/.test(rx));
   assert.ok(!/src: top\.get\(c\.slug\)\.image/.test(rx), 'category thumbnails go through feedImage');
   assert.ok(!/\bfetch\(|new Image\(|prefetch|preconnect|sendBeacon/.test(read('src/importer.js')), 'importer makes no requests');
 });
@@ -153,9 +160,11 @@ test('L57: Cook "Missing N:" uses --color-miss-text, at least 4.5:1 on the surfa
 test('L58: a paste over the cap is refused as too large, not cut mid-JSON', () => {
   const ld = JSON.stringify({ '@type': 'Recipe', name: 'Big', recipeIngredient: ['1 egg', '2 cups flour'], description: 'x'.repeat(I.CAPS.text) });
   assert.ok(ld.length > I.CAPS.text);
-  assert.throws(() => I.parseRecipeText(ld), (e) => e instanceof I.ImportError && /too large/i.test(e.message));
+  assert.equal(I.parseRecipeText(ld).title, 'Big', 'v0.4.4 (IMP-3): a big JSON-LD block is read, not refused');
+  const huge = JSON.stringify({ '@type': 'Recipe', name: 'Big', recipeIngredient: ['1 egg'], description: 'x'.repeat(I.MAX_PASTE) });
+  assert.throws(() => I.parseRecipeText(huge), (e) => e instanceof I.ImportError && /too large/i.test(e.message));
   assert.equal(I.parseRecipeText(`Ingredients\n1 egg\n${'a'.repeat(I.CAPS.text - 20)}`.slice(0, I.CAPS.text))?.lines[0], '1 egg', 'exactly at the cap still parses');
   const rx = read('src/rx.js');
-  assert.match(rx, /maxlength: String\(Imp\.CAPS\.text \+ 1\)/, 'the textarea lets one extra character through so the cap is detected');
+  assert.match(rx, /maxlength: String\(Imp\.MAX_PASTE \+ 1\)/, 'the textarea lets one extra character through so the cap is detected');
   assert.match(rx, /rx\.imp\.error = tooBig \|\| \(String\(text/, 'the too-large message wins over the generic one (parenthesised)');
 });

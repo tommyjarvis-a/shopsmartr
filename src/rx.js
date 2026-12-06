@@ -8,7 +8,7 @@ import * as L from './list.js';
 import { makeDecoder } from './pricefeed.js';
 import * as Imp from './importer.js';
 import { isStandalone, LIVE_URL } from './brand.js';
-import { feedImage } from './imghost.js';
+import { feedImage, importedImage } from './imghost.js';
 
 export const RX_MANIFEST_URL = 'data/recipes.json';
 export const RX_SLOT = 'aes-recipes';
@@ -62,13 +62,14 @@ function icon(id, cls = 'icon icon-18') {
 }
 /**
  * Photo hotlinked from the recipe feed (never stored in the repo); a pot tile if it's missing or fails.
- * M11 (v0.2.6-alpha.1): only feed photos on the allowed image host load (imghost.js, matching the CSP);
- * an imported recipe always gets the placeholder and never makes a request, not even in the preview.
+ * M11 (v0.2.6-alpha.1): feed photos load only from the allowed image host (imghost.js, matching the CSP).
+ * v0.4.4: an imported recipe shows the dish photo from its own site (https, a real domain, <img> only, no referrer,
+ * lazy); with no photo, or when it fails to load, the pot tile stays.
  */
 function photo(url, { eager = false, imported = false } = {}) {
   const box = h('div', { class: 'ph' });
   const fallback = () => { box.replaceChildren(h('span', { class: 'ph-none' }, icon('i-pot', 'icon'))); };
-  const src = imported ? null : feedImage(url);
+  const src = imported ? importedImage(url) : feedImage(url);
   if (!src) { fallback(); return box; }
   const img = h('img', { src, alt: '', loading: eager ? 'eager' : 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
   img.addEventListener('error', fallback, { once: true });
@@ -555,7 +556,7 @@ export function initRecipes(ctx) {
     kids.push(h('section', { class: 'imp-card', 'aria-labelledby': 'rx-imp-share-h' },
       h('h2', { id: 'rx-imp-share-h' }, icon('i-share', 'icon icon-20'), 'From any recipe site'),
       h('ol', { class: 'imp-steps' }, h('li', { text: 'Open the recipe in Safari' }), h('li', { text: 'Tap the Happy Wife bookmark, or Share › Happy Wife Import' }), h('li', { text: 'Check it and tap Save' })),
-      h('p', { class: 'imp-note' }, 'Set it up once from ⋮ › About. The recipe goes straight from the page to this app; nothing is sent anywhere. ',
+      h('p', { class: 'imp-note' }, 'Set it up once from ⋮ › About. The recipe goes straight from the page to this app; nothing is sent anywhere. Its photo loads from the recipe\'s own site, nothing else does. ',
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: (e) => ctx.openAbout(e.currentTarget), text: 'How to set it up' }))));
     const status = h('p', { class: 'status', id: 'rx-imp-status', role: 'status', 'aria-live': 'polite' });
     if (rx.imp.error) { status.textContent = rx.imp.error; status.dataset.kind = 'error'; }
@@ -567,7 +568,7 @@ export function initRecipes(ctx) {
       h('label', { class: 'label', for: 'rx-imp-link', text: 'Paste a link' }),
       h('div', { class: 'imp-row' }, link, paste),
       h('button', { type: 'submit', class: 'btn btn-primary btn-block mt-2', id: 'rx-imp-link-btn', text: 'Import from link' }));
-    const ta = h('textarea', { class: 'input imp-text', id: 'rx-imp-text', rows: '6', maxlength: String(Imp.CAPS.text + 1), placeholder: 'Paste the title, ingredients and steps', 'aria-describedby': 'rx-imp-status' });
+    const ta = h('textarea', { class: 'input imp-text', id: 'rx-imp-text', rows: '6', maxlength: String(Imp.MAX_PASTE + 1), placeholder: 'Paste the title, ingredients and steps', 'aria-describedby': 'rx-imp-status' });
     ta.value = rx.imp.text;
     ta.addEventListener('input', () => { rx.imp.text = ta.value; });
     const textForm = h('form', { class: 'imp-field', novalidate: true, onsubmit: (e) => { e.preventDefault(); importText(ta.value); } },
@@ -609,7 +610,7 @@ export function initRecipes(ctx) {
     const d = rx.imp.draft;
     const pv = Imp.previewOf(d);
     const kids = [];
-    kids.push(h('p', { class: 'imp-ok', id: 'rx-imp-ok', role: 'status', tabindex: '-1' }, icon('i-check', 'icon icon-18'), `Found ${pv.ings.length} ingredient${pv.ings.length === 1 ? '' : 's'} and ${d.steps.length} step${d.steps.length === 1 ? '' : 's'}`));
+    kids.push(h('p', { class: 'imp-ok', id: 'rx-imp-ok', role: 'status', tabindex: '-1' }, icon('i-check', 'icon icon-18'), `Found ${pv.ings.length} ingredient${pv.ings.length === 1 ? '' : 's'} and ${Imp.countSteps(d.steps)} step${Imp.countSteps(d.steps) === 1 ? '' : 's'}`));
     const dom = Imp.sourceDomain(d.url);
     const title = h('input', { class: 'input', id: 'rx-imp-title', maxlength: String(Imp.CAPS.title), value: d.title, autocomplete: 'off' });
     title.addEventListener('input', () => { d.title = title.value.slice(0, Imp.CAPS.title); });
@@ -618,7 +619,7 @@ export function initRecipes(ctx) {
     const tm = R.recipeTime({ times: d.times });
     const time = h('input', { class: 'input', id: 'rx-imp-time', type: 'number', inputmode: 'numeric', min: '0', max: '6000', value: tm ?? '', placeholder: 'min' });
     time.addEventListener('input', () => { const n = Number(time.value); d.times = { prep: null, cook: null, total: time.value !== '' && Number.isInteger(n) && n >= 0 && n < 100000 ? n : null }; });
-    const top = h('div', { class: 'top' }, photo(null, { imported: true }),
+    const top = h('div', { class: 'top' }, photo(d.image, { imported: true }),
       h('div', {}, h('label', { class: 'sr-only', for: 'rx-imp-title', text: 'Recipe name' }), title,
         dom ? h('p', { class: 'src' }, icon('i-link', 'icon icon-14'), dom) : h('p', { class: 'src', text: 'Pasted text' })));
     const fields = h('div', { class: 'prev-fields' },
@@ -642,14 +643,18 @@ export function initRecipes(ctx) {
     }
     let stepBody = [];
     if (rx.imp.editing === 'steps') {
-      const ta = h('textarea', { class: 'input imp-text', id: 'rx-imp-edit-steps', rows: '8', 'aria-label': 'Steps, one per line', maxlength: String(Imp.CAPS.stepsTotal) });
+      const ta = h('textarea', { class: 'input imp-text', id: 'rx-imp-edit-steps', rows: '8', 'aria-label': 'Steps, one per line. A line that starts with ## is a group heading.', maxlength: String(Imp.CAPS.stepsTotal) });
       ta.value = d.steps.join('\n');
       ta.addEventListener('input', () => { d.steps = Imp.sanitizeDraft({ steps: ta.value.split('\n') }).steps; });
       stepBody = [ta];
-    } else if (d.steps.length) stepBody = [h('p', { class: 'faint', text: `${d.steps[0].length > 120 ? `${d.steps[0].slice(0, 117)}…` : d.steps[0]}${d.steps.length > 1 ? ` (+ ${d.steps.length - 1} more)` : ''}` })];
+    } else if (Imp.countSteps(d.steps)) {
+      const first = d.steps.find((x) => !Imp.isStepHeading(x));
+      const n = Imp.countSteps(d.steps);
+      stepBody = [h('p', { class: 'faint', text: `${first.length > 120 ? `${first.slice(0, 117)}…` : first}${n > 1 ? ` (+ ${n - 1} more)` : ''}` })];
+    }
     kids.push(h('div', { class: 'prev' }, top, h('div', { class: 'sec' }, fields),
       h('section', { class: 'sec', 'aria-labelledby': 'rx-imp-ing-h' }, h('h3', {}, h('span', { id: 'rx-imp-ing-h', text: `Ingredients · ${pv.ings.length}` }), editBtn('ing', 'Edit')), ...ingBody),
-      h('section', { class: 'sec', 'aria-labelledby': 'rx-imp-steps-h' }, h('h3', {}, h('span', { id: 'rx-imp-steps-h', text: `Steps · ${d.steps.length}` }), editBtn('steps', d.steps.length ? 'Edit' : 'Add')), ...stepBody)));
+      h('section', { class: 'sec', 'aria-labelledby': 'rx-imp-steps-h' }, h('h3', {}, h('span', { id: 'rx-imp-steps-h', text: `Steps · ${Imp.countSteps(d.steps)}` }), editBtn('steps', d.steps.length ? 'Edit' : 'Add')), ...stepBody)));
     const status = h('p', { class: 'status', id: 'rx-imp-status', role: 'status', 'aria-live': 'polite' });
     if (rx.imp.error) { status.textContent = rx.imp.error; status.dataset.kind = 'error'; }
     kids.push(h('div', { class: 'imp-actions' },
@@ -836,8 +841,12 @@ export function initRecipes(ctx) {
       m.have.length ? h('div', {}, h('div', { class: 'ing-h' }, h('h3', { id: 'rx-have-h', text: 'Already on your list' }), h('span', { class: 'count have', text: String(m.have.length) })),
         h('ul', { class: 'rx-ings', 'aria-labelledby': 'rx-have-h' }, ...m.have.map((l) => ingRow(l, true)))) : null);
     const pantry = m.pantry.length ? h('p', { class: 'pantry', text: `Pantry basics, not added: ${m.pantry.join(', ')}` }) : null;
-    const steps = R.splitSteps(r.steps);
-    const stepsEl = steps.length ? h('ol', { class: 'rx-steps' }, ...steps.map((s) => { const tm = R.stepTimer(s); return h('li', {}, h('div', {}, h('p', { text: s }), tm ? h('span', { class: 'tm' }, icon('i-clock', 'icon icon-14'), tm) : null)); })) : h('p', { class: 'muted', text: 'No steps in the snapshot.' });
+    // v0.4.4: an imported recipe's section names (Air Fryer / Oven / Stovetop) are headings over their own numbered lists
+    const stepList = (list) => h('ol', { class: 'rx-steps' }, ...R.splitSteps(list).map((st) => { const tm = R.stepTimer(st); return h('li', {}, h('div', {}, h('p', { text: st }), tm ? h('span', { class: 'tm' }, icon('i-clock', 'icon icon-14'), tm) : null)); }));
+    const groups2 = Imp.stepGroups(r.steps).filter((g) => g.steps.length);
+    const stepsEl = groups2.length
+      ? h('div', { class: 'rx-stepgroups' }, ...groups2.flatMap((g) => [g.heading ? h('h3', { class: 'rx-step-h', text: g.heading }) : null, stepList(g.steps)]))
+      : h('p', { class: 'muted', text: 'No steps in the snapshot.' });
     const source = r.imported
       ? h('div', { class: 'faint rx-foot rx-imp-foot' }, r.url ? h('span', {}, 'Imported from ', h('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer', text: Imp.sourceDomain(r.url) || 'the recipe page' }), '. ') : 'Imported by you. ',
         'Prices are a saved snapshot, not checkout prices. ', h('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'rx-imp-delete', onclick: () => deleteImported(r) }, icon('i-trash', 'icon icon-18'), 'Delete recipe'))

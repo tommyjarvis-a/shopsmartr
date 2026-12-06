@@ -72,3 +72,8 @@ It prints `PASS`/`FAIL` lines and exits 1 if anything fails:
 - L67: Enter while green accepts at once and adds/bumps the item (Close is not activated).
 - The unknown-code hint no longer names a store or says "try again".
 
+
+### v0.4.4 (`import.mjs`)
+- `E2E_PLAYWRIGHT_DIR=~/pw node tools/e2e/import.mjs`: an imported recipe's photo loads from a public https host under the real CSP
+  (the test answers the request itself; nothing leaves the machine), sends no Referer, falls back to the pot tile when it fails or
+  there is none, shows in the import preview, and HowToSection names show as headings over their own numbered lists.

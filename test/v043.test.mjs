@@ -11,7 +11,7 @@ const json = (f) => JSON.parse(read(f));
 const P = (name, category, department = 'Grocery', sku = name) => ({ name, category, department, sku });
 
 test('version 0.4.3-alpha in version.js, package.json and the CHANGELOG (alpha)', () => {
-  assert.equal(VERSION, '0.4.3-alpha');
+  assert.match(VERSION, /^0\.4\.\d+-alpha$/);   // exact version is checked in v044.test.mjs onwards
   assert.equal(json('package.json').version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.4\.3-alpha\] - \d{4}-\d{2}-\d{2} \(alpha\)/);
 });
@@ -196,7 +196,7 @@ test('L63/L64 wiring: replaceLine unchecks; bumpLine keeps bumpUndo across later
 test('CSP is unchanged; shopsmartr:v1 has no new fields', () => {
   const html = read('index.html');
   const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
-  assert.equal(csp, "default-src 'self'; script-src 'self' 'sha256-06qbX/Zv2aDkgWBGgndVEBg8q/SCqI4HwrUdFMgq1Ls=' 'sha256-9qxW81StKZumPLf9BKkJyJlwEvDhbYnIcHb+1j26bk8=' 'sha256-jb5raWqqftkHAjFDFUk/eOuRPpS0k0z+XJycEzKW+qQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.wegmans.com; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'");
+  assert.equal(csp, "default-src 'self'; script-src 'self' 'sha256-06qbX/Zv2aDkgWBGgndVEBg8q/SCqI4HwrUdFMgq1Ls=' 'sha256-9qxW81StKZumPLf9BKkJyJlwEvDhbYnIcHb+1j26bk8=' 'sha256-jb5raWqqftkHAjFDFUk/eOuRPpS0k0z+XJycEzKW+qQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.wegmans.com https:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'");
   const storage = read('src/storage.js');
   assert.match(storage, /shopsmartr:v1/);
   assert.doesNotMatch(read('src/scan.js'), /STORAGE_KEY|'shopsmartr:v1'/);

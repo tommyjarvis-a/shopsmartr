@@ -71,6 +71,12 @@ repo (`src/importer.js`, `shortcutScript()`).
 ## Privacy and security
 
 - No network fetch: the app never downloads the recipe page; `connect-src 'self'` in the page's CSP enforces it.
+- **The dish photo (v0.4.4)** is the one thing an import loads from the recipe's own site. Only the photo's web address is
+  saved (in the existing `image` field of the imported recipe, never the picture); the app shows it with an `<img>` that sends
+  no referrer and loads lazily, and falls back to the pot tile when there is no photo or it fails. Only `https` addresses on a
+  public domain are accepted (no IP addresses, ports, passwords or local names). To allow this the page's CSP `img-src` gained
+  `https:`; nothing else in the CSP changed. The photo's site can see your device's address when it loads, like any picture on
+  any web page. Section names on the recipe (Air Fryer / Oven / Stove Top) are kept as headings over their own steps.
 - The fragment never reaches a server (not GitHub Pages, not anyone). It's cleared from the address bar on arrival.
   Safari's own history may still keep the original link (it's on the phone only).
 - Imported recipes are stored only on the device (`shopsmartr:userRecipes:v1`) and travel in the full backup file.

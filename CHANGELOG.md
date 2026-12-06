@@ -2,6 +2,25 @@
 
 All notable changes to Happy Wife Helper (formerly ShopSmartR; the repo keeps the shopsmartr name). This project is in **alpha**; data and UI may change.
 
+## [0.4.4-alpha] - 2026-12-06 (alpha)
+
+Recipe import fixes from the Tester's IMP-001 sweep of 26 real recipe sites. No new buttons, icons or panels, no new `shopsmartr:v1` fields and no new storage keys; the one CSP change is `img-src` (below).
+
+### Changed
+- **Dish photo.** An imported recipe now shows its photo where the pot tile sat, on its card, in Cook from my list, on the recipe page and in the import preview. The photo is picked from `og:image`, else the largest image in the page's JSON-LD (the first entry is often a thumbnail). Only the web address is stored, in the existing `image` field; only `https` addresses on a public domain are accepted (no IPs, ports, credentials, `.local`/`.lan`/single-label hosts). It is an `<img>` with `referrerpolicy="no-referrer"` and `loading="lazy"`, and falls back to the pot tile when the photo is missing or fails to load. Favorites still never keep an imported photo. The bookmarklet / Shortcut send the photo address too, also for pages with no JSON-LD.
+- **CSP, `img-src` only.** `img-src 'self' data: blob: https://images.wegmans.com` became `img-src 'self' data: blob: https://images.wegmans.com https:`. `connect-src 'self'`, `default-src`, script hashes and everything else are byte-for-byte unchanged, so the app still cannot send anything anywhere; the only thing an import now loads from a recipe's site is its picture (the site sees your IP address when it does, as with any picture on any page). Documented in `docs/import-shortcut.md`.
+
+### Fixed
+- **IMP-2. Section names are kept.** A recipe's HowToSection names (for example Air Fryer / Oven / Stove Top on the savorychopstick page) stay as group headings over their own numbered steps, instead of the methods running together. Stored in the existing `steps` list as lines that start with `## `; older recipes and backups are unchanged and the older app versions show those lines as plain steps. Headings with nothing under them are dropped; the step count and "Found N steps" count steps, not headings.
+- **IMP-3. Long pages import.** The JSON-LD scan now runs before the 60,000-character size refusal, so a whole page's source (the savorychopstick source is 609 KB) imports from its recipe data. The "too large" refusal stays for text with no recipe in it, or over 4 MiB, or an unreadable page of markup.
+- **IMP-1. Copied page text is usable.** Pasting a whole page copy now reads the block around the "Ingredients" heading that is followed by real ingredient lines, so the menu, rating, card labels (PREP TIME / COURSE / SERVINGS ...), the `.5x 1x 2x 3x` scaler, nutrition, notes and comments are left out; the WPRM `▢` checkbox glyphs and doubled `2.5 lbs Chicken ▢ 2.5 lbs Chicken` lines become one clean line; BBC-style `Ingredients / Nutrition / Units: Metric US` tab strips and `Step 1` labels are skipped; `Zutaten`, `Ingrédients`, `Ingredientes`, `Ingredienti` and their step headings are recognised; short Title Case lines over a longer step ("Air Fryer", "Oven") become group headings. The 80-line cap stays, but menu lines can no longer fill it. The title is the nearest line above the card that names something in the recipe, not the first line of the page.
+- **IMP-4.** A step is split at "1. 2. 3." only when the numbers run 1, 2, 3 in order, so "fan/gas 5. Butter the tin" stays in one step.
+- **IMP-7.** Nested parentheses ("Chicken (about 2 lbs (900 g))") no longer leave a stray `)` in an ingredient or a heading.
+
+### Notes
+- Root cause of the savorychopstick failure: the link field never fetches by design (it only shows a note); the Shortcut / bookmarklet flattened the HowToSection alternatives (so Air Fryer, Oven and Stove Top ran together) and dropped the photo; a pasted page was refused as "too large" before its JSON-LD was read, or came out full of page chrome. Text such as "Drumsticks:Air Fryer" is in the site's own JSON-LD, so it is kept as written.
+- Parked: IMP-6 (non-English "amount after the name" and unit words in ingredient parsing), IMP-5 (pages with no JSON-LD such as Smitten Kitchen only improve; the bookmarklet's text fallback is still capped at 40,000 characters), titles on a handful of copied pages that put related-recipe links right above the card, and HowToTip text.
+
 ## [0.4.3-alpha] - 2026-12-04 (alpha)
 
 Polish from Tester's 0.4.1 and 0.4.2 gates (L63–L67) and the orange catalog wording. No new buttons, icons or panels; the CSP, the saved list (`shopsmartr:v1`) and Save list / Restore are unchanged.

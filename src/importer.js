@@ -3,8 +3,10 @@
 // the bookmarklet and the iOS Shortcut, sanitising, and the imported-recipes store
 // (shopsmartr:userRecipes:v1). Everything that comes in is treated as untrusted: text only (it is
 // rendered with textContent, never innerHTML), tags stripped, control/bidi characters removed, and
-// every field length- and count-capped. The app never fetches the recipe page and sends nothing anywhere.
+// every field length- and count-capped. The app never fetches the recipe page and sends nothing anywhere; the only
+// thing it ever loads from a recipe's site is the dish photo, by <img> (v0.4.4, src/imghost.js).
 import { prepareRecipes, RECIPES_SCHEMA } from './recipes.js';
+import { importedImage } from './imghost.js';
 
 export const USER_RECIPES_KEY = 'shopsmartr:userRecipes:v1';
 export const USER_RECIPES_SCHEMA = 'shopsmartr.userrecipes/1';
@@ -102,6 +104,16 @@ function num(s) {
 export function plainFractions(s) {
   return String(s).replace(/(\d)?\s*([¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞])/g, (m, d, f) => `${d ? `${d} ` : ''}${VULGAR[f]}`).replace(/\u2044/g, '/');
 }
+/** Removes (...) groups including nested ones, and a stray ")" or an unclosed "(" with what follows it. */
+export function stripParens(s) {
+  let out = ''; let depth = 0;
+  for (const ch of String(s)) {
+    if (ch === '(') depth += 1;
+    else if (ch === ')') { if (depth > 0) { depth -= 1; if (depth === 0) out += ' '; } }
+    else if (depth === 0) out += ch;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
 const PREP_RE = /\b(chopped|minced|diced|sliced|grated|shredded|crushed|cubed|peeled|trimmed|halved|quartered|softened|melted|beaten|divided|rinsed|drained|cut into [^,]+|thinly sliced|finely chopped|at room temperature|room temperature|for serving|for garnish|to serve|plus more [^,]+|or more [^,]+)\b/i;
 
 /**
@@ -135,7 +147,7 @@ export function parseIngredientLine(input) {
   const juice = qty == null ? /^(juice|zest|juice and zest|zest and juice) of (\d+|a|an|one|two|three|half an?|½)\s+(.+)$/i.exec(rest) : null;
   if (juice) {
     const n = /^\d+$/.test(juice[2]) ? Number(juice[2]) : (WORD_NUM[juice[2].toLowerCase()] ?? 1);
-    return { text, base: juice[3].replace(/\([^)]*\)/g, ' ').replace(/,.*$/, '').trim().slice(0, 160), qty: Math.max(1, Math.ceil(n)), qtyText: juice[2], unit: null, unitType: null, prep: juice[1].toLowerCase(), optional: false, alt: null, section: null };
+    return { text, base: stripParens(juice[3]).replace(/,.*$/, '').trim().slice(0, 160), qty: Math.max(1, Math.ceil(n)), qtyText: juice[2], unit: null, unitType: null, prep: juice[1].toLowerCase(), optional: false, alt: null, section: null };
   }
   const paren = /^\(([^)]{1,40})\)\s*/.exec(rest);
   if (qty != null && paren && /\d/.test(paren[1])) { alt = paren[1].trim(); rest = rest.slice(paren[0].length); }
@@ -155,13 +167,13 @@ export function parseIngredientLine(input) {
     qty = 1; qtyText = '1'; unit = unitOf(/^(pinch|dash)/i.exec(rest)[1]); rest = rest.replace(/^(pinch|dash)\s+of\s+/i, '');
   }
   const optional = /\(optional\)|,\s*optional\b|^optional\b|\boptional$/i.test(rest);
-  let base = rest.replace(/\([^)]*\)/g, ' ').replace(/\boptional\b:?/gi, ' ');
+  let base = stripParens(rest).replace(/\boptional\b:?/gi, ' ');
   let prep = null;
   const comma = base.indexOf(',');
   if (comma > 0) { prep = base.slice(comma + 1).replace(/\s+/g, ' ').trim() || null; base = base.slice(0, comma); }
   base = base.replace(/\b(to taste|as needed|for garnish|for serving)\b/gi, ' ').replace(/\s+/g, ' ').replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, '').trim();
   if (!prep) { const m = PREP_RE.exec(base); if (m && m.index > 0 && /\b(cut into|for|plus|or more|at room)/i.test(m[0])) { prep = base.slice(m.index).trim(); base = base.slice(0, m.index).trim(); } }
-  if (!base) base = text.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!base) base = stripParens(text).replace(/\s+/g, ' ').trim();
   base = base.slice(0, 160);
   return { text, base, qty, qtyText, unit, unitType: null, prep: prep ? prep.slice(0, 160) : null, optional, alt: alt ? alt.slice(0, 60) : null, section: null };
 }
@@ -204,33 +216,89 @@ export function servingsOf(y) {
   }
   return null;
 }
+/** Section names ride along as steps that start with "## " (a group heading: Air Fryer / Oven / Stovetop). */
+export const STEP_HEAD = '## ';
+export const isStepHeading = (s) => typeof s === 'string' && s.startsWith(STEP_HEAD);
+/** Steps -> [{ heading: string|null, steps: [...] }]: the steps before the first heading form a group without one. */
+export function stepGroups(steps) {
+  const groups = [];
+  for (const s of steps ?? []) {
+    if (isStepHeading(s)) groups.push({ heading: s.slice(STEP_HEAD.length), steps: [] });
+    else { if (!groups.length) groups.push({ heading: null, steps: [] }); groups[groups.length - 1].steps.push(s); }
+  }
+  return groups.filter((g) => g.steps.length || g.heading);
+}
+export const countSteps = (steps) => (steps ?? []).filter((s) => !isStepHeading(s)).length;
+/**
+ * One block of step text -> steps. Numbered ("1. Mix 2. Bake") only when the numbers run 1, 2, 3 in order, so
+ * "fan/gas 5. Butter the tin" and "for 10. Then" stay in one sentence (IMP-4).
+ */
+export function splitNumbered(text) {
+  const out = []; const cuts = []; let want = 1;
+  const re = /(?:^|\s)(\d{1,2})[.)]\s+(?=[A-Z\u00c0-\u00de])/g;
+  let m;
+  while ((m = re.exec(text))) { if (Number(m[1]) === want) { cuts.push(m.index + (m[0].length - m[0].trimStart().length)); want += 1; } }
+  if (cuts.length < 2) return [text];
+  if (cuts[0] > 0) out.push(text.slice(0, cuts[0]));
+  cuts.forEach((c, i) => out.push(text.slice(c, cuts[i + 1] ?? text.length)));
+  return out;
+}
 function stepTexts(x, out = [], depth = 0) {
   if (out.length >= CAPS.steps || depth > 6 || x == null) return out;
   if (typeof x === 'string') {
-    // one block of text: split on line breaks or numbered steps
-    for (const part of x.split(/\n+|(?:^|\s)(?=\d{1,2}[.)]\s+[A-Z])/)) { const t = cleanText(part, CAPS.step).replace(/^(step\s*)?\d{1,2}[.):]\s*/i, ''); if (t) out.push(t); if (out.length >= CAPS.steps) break; }
+    if (isStepHeading(x)) { const n = cleanText(x.slice(STEP_HEAD.length), 120); if (n) out.push(`${STEP_HEAD}${n}`); return out; }
+    // one block of text: split on line breaks, or on numbered steps that really count 1, 2, 3
+    for (const line of x.split(/\n+/)) for (const part of splitNumbered(line)) { const t = cleanText(part, CAPS.step).replace(/^(?:step\s*\d{1,2}[.):]?|\d{1,2}[.):])\s+/i, ''); if (t) out.push(t); if (out.length >= CAPS.steps) return out; }
     return out;
   }
   if (Array.isArray(x)) { for (const s of x.slice(0, 200)) stepTexts(s, out, depth + 1); return out; }
   if (isObj(x)) {
-    if (x.itemListElement) return stepTexts(x.itemListElement, out, depth + 1);
+    if (x.itemListElement) {
+      // IMP-2: a HowToSection keeps its name as a group heading (alternative methods stay apart)
+      const name = typeof x.name === 'string' ? cleanText(x.name, 120) : '';
+      const at = out.length;
+      stepTexts(x.itemListElement, out, depth + 1);
+      if (name && /[\p{L}\p{N}]/u.test(name) && out.length > at) out.splice(at, 0, `${STEP_HEAD}${stripParens(name).replace(/\s+/g, ' ').trim() || name}`);
+      return out;
+    }
     const t = cleanText(typeof x.text === 'string' ? x.text : x.name, CAPS.step);
     if (t) out.push(t);
   }
   return out;
 }
+const SIZE_SUFFIX = /-(\d{2,5})x(\d{2,5})\.(?:jpe?g|png|webp|avif)(?:[?#].*)?$/i;
+/** The best dish photo in a JSON-LD `image`: the largest ImageObject, else the one without a "-225x126" size suffix, else the first. */
 function imageOf(im) {
-  for (const v of [].concat(im ?? []).slice(0, 5)) {
-    const u = cleanUrl(typeof v === 'string' ? v : (v?.url ?? v?.contentUrl));
+  const c = [];
+  for (const v of [].concat(im ?? []).slice(0, 8)) {
+    const u = importedImage(typeof v === 'string' ? v : (v?.url ?? v?.contentUrl));
+    if (!u) continue;
+    const wh = isObj(v) ? Number.parseInt(v.width, 10) * Number.parseInt(v.height, 10) : NaN;
+    const suf = SIZE_SUFFIX.exec(u);
+    c.push({ u, area: Number.isFinite(wh) ? wh : (suf ? Number(suf[1]) * Number(suf[2]) : 0), plain: !suf });
+  }
+  if (!c.length) return '';
+  const sized = c.filter((x) => x.area > 0);
+  if (sized.length && sized.length === c.length) return sized.reduce((a, b) => (b.area > a.area ? b : a)).u;
+  return (c.find((x) => x.plain) ?? c[0]).u;
+}
+/** og:image from page source (a <meta> in either attribute order); '' when absent or not a usable https link. */
+export function ogImage(source) {
+  const head = String(source).slice(0, 400000);
+  for (const m of head.matchAll(/<meta\b[^>]*>/gi)) {
+    const tag = m[0];
+    if (!/\b(?:property|name)\s*=\s*["']og:image["']/i.test(tag)) continue;
+    const c = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+    const u = importedImage(cleanText(c?.[1] ?? c?.[2] ?? '', CAPS.url));
     if (u) return u;
   }
   return '';
 }
 /** schema.org Recipe object -> an import draft (sanitised and capped). */
-export function draftFromJsonLd(r, pageUrl = '') {
+export function draftFromJsonLd(r, pageUrl = '', { og = '' } = {}) {
   if (!isObj(r)) return null;
   return sanitizeDraft({
-    title: r.name ?? r.headline, url: cleanUrl(r.url) || pageUrl, image: imageOf(r.image), servings: servingsOf(r.recipeYield ?? r.yield),
+    title: r.name ?? r.headline, url: cleanUrl(r.url) || pageUrl, image: og || imageOf(r.image), servings: servingsOf(r.recipeYield ?? r.yield),
     times: { prep: isoMinutes(r.prepTime), cook: isoMinutes(r.cookTime), total: isoMinutes(r.totalTime) },
     lines: [].concat(r.recipeIngredient ?? r.ingredients ?? []).slice(0, 200),
     steps: stepTexts(r.recipeInstructions),
@@ -238,46 +306,190 @@ export function draftFromJsonLd(r, pageUrl = '') {
 }
 
 // ---------- pasted text ----------
-const ING_H = /^(?:ingredients?|you(?:'|’)?ll need|what you need|shopping list)\s*:?$/i;
-const STEP_H = /^(?:instructions?|directions?|method|preparation|steps?|how to make(?: it)?)\s*:?$/i;
-const NOTE_H = /^(?:notes?|nutrition(?: facts)?|tips?|storage|equipment)\s*:?$/i;
-const looksLikeIngredient = (l) => l.length <= 140 && (QTY_RE.test(plainFractions(l).replace(/^[-–*•·▢□\s]+/, '')) || /^[-–*•·▢□]\s/.test(l) || /^(a|an|one|two|three|pinch|dash)\s/i.test(l)) && !/[.!?]\s+\S+.*[.!?]$/.test(l);
-/**
- * Recipe text (or a page's copied text, or its source with JSON-LD) -> an import draft, or null.
- * Uses "Ingredients" / "Instructions" headings when present; otherwise short lines that start with an
- * amount or a bullet are ingredients and longer sentences are steps. "Serves 4" sets servings.
- */
-export const TOO_LARGE_TEXT = `That's too large to import (over ${CAPS.text.toLocaleString('en-US')} characters). Paste just the ingredients and steps.`;
-export function parseRecipeText(input, pageUrl = '') {
-  // L58 (v0.2.6-alpha.1): over the cap is refused with a clear message instead of being cut mid-JSON.
-  if (typeof input === 'string' && input.length > CAPS.text) throw new ImportError(TOO_LARGE_TEXT);
-  const raw = typeof input === 'string' ? input : '';
-  if (!raw.trim()) return null;
-  // structured data first: page source with JSON-LD, or the JSON itself
-  if (/application\/ld\+json/i.test(raw)) { for (const j of jsonLdBlocks(raw)) { const r = findRecipeObject(j); if (r) return draftFromJsonLd(r, pageUrl); } }
-  const t = raw.trim();
-  if (/^[[{]/.test(t)) { try { const r = findRecipeObject(JSON.parse(t)); if (r) return draftFromJsonLd(r, pageUrl); } catch { /* not JSON: read as text */ } }
-  const lines = raw.replace(/\r\n?/g, '\n').replace(/<br\s*\/?>/gi, '\n').split('\n').map((l) => cleanText(l, CAPS.step)).filter(Boolean);
-  let title = ''; let servings = null; const ings = []; const steps = [];
-  let mode = 'auto';
+// Headings are matched without accents or case, behind any emoji or bullet, in English, Italian, French, German,
+// Spanish and Dutch (the common ones; anything else falls back to "lines that start with an amount").
+const fold = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\u2018\u2019`\u00b4]/g, "'").toLowerCase();
+const headKey = (l) => fold(l).replace(/^[^\p{L}\p{N}]+/u, '').replace(/\s*\(\d+\)\s*$/, '').replace(/\s*[:\uff1a]\s*$/, '').replace(/\s+/g, ' ').trim();
+const ING_RE = /^(?:ingredients?|ingredient list|you'?ll need|you will need|what you(?:'ll| will)? need|shopping list|ingredienti|ingredientes?|ingredienten|zutaten|la lista della spesa)$/;
+const STEP_RE = /^(?:instructions?|directions?|method|preparation|steps?|how to make(?: it)?|instrucciones|pasos|preparacion|elaboracion|procedimiento|procedimento|preparazione|istruzioni|zubereitung|anleitung|etapes|bereiding|preparation de la recette)$/;
+const NOTE_RE = /^(?:(?:recipe |cook'?s |chef'?s )?notes?|nota|notas|anmerkungen|remarques|nutrition(?: facts| information| info)?|nutritional information|nutritional info|valeurs nutritionnelles|valori nutrizionali|informacion nutricional|nahrwerte|naehrwerte|tips?|storage|equipments?|special equipment|utensils?)$/;
+const STOP_RE = /^(?:comments?\b|reviews?\b|leave a (?:reply|comment|review|rating)\b|reader interactions|you (?:may|might) also like|related\b|more .{2,40}recipes|did you make this|tried this recipe|rate this recipe|share(?: this recipe)?$|food safety|newsletter|popular recipes|recommended|latest recipes|primary sidebar|footer|about the author|photo credits|sign up)/;
+const isIngHead = (l) => ING_RE.test(headKey(l));
+const isStepHead = (l) => STEP_RE.test(headKey(l));
+const isNoteHead = (l) => NOTE_RE.test(headKey(l));
+const isStop = (l) => l.length <= 70 && STOP_RE.test(headKey(l));
+const ING_H = { test: isIngHead };   // kept for sanitizeDraft: a stray "Ingredients" line is not an ingredient
+const LABEL_RE = /^(?:prep(?:aration)? time|cook(?:ing)? time|total time|active time|marinating(?: time)?|resting time|chill(?:ing)? time|course|cuisine|servings?|yield|calories|keyword|author|category|diet|difficulty|equipment)$/;
+// Site chrome and card furniture that is never an ingredient, a step or a title.
+const JUNK = [
+  /^[\d.,\s]+$/,                                         // "224", "2", "37"
+  /^(?:[\d.,/\s]*[x\u00d7]\s*)+$/i,                       // the .5x 1x 2x 3x scaler
+  /^\d+(?:[.,]\d+)?\s*(?:kcal|cal|calories|votes?|ratings?|reviews?|shares?|comments?|mins?|minutes?|hrs?|hours?|years?|months?|weeks?|days?)(?:\s+ago)?$/i,
+  /^\d+\s+(?:years?|months?|weeks?|days?|hours?)\s+ago\b/i,           // "18 years ago: ..." archive links
+  /^\d(?:[.,]\d+)?\s*(?:from|out of)\s*\d+/i, /^\d(?:[.,]\d+)?\s*\/\s*5\s*(?:stars?)?$/i,   // "5 from 28 votes", "4.5 out of 5", "4.5/5"
+  /^\d+\s*(?:people|persons?|servings?|portions?)$/i,
+  /^step\s*\d{1,2}$/i, /^(?:units:?|metric|us|imperial|uk)$/i,
+  /^(?:us customary|metric|imperial)(?:\s*[\u2013\u2014\-|/]\s*(?:us customary|metric|imperial))*$/i,
+  /^(?:mins?|minutes?|hours?|hrs?|people|persons?)$/i,
+  /^(?:print(?: recipe)?|pin(?: recipe| it)?|share(?: it| this recipe)?!?|tweet|email|rate(?: this recipe)?|cook mode|subscribe\b.*|advertisement|jump to(?: recipe| comments)?:?|\u2193 jump to recipe|save(?: this)? recipe!?.*|love it\?.*|skip to .*|prevent your screen.*|reply|home\s*\u00bb.*)$/i,
+  /^we'?ll email this recipe/i, /^tried this recipe\b/i, /^please consider leaving/i, /\bleave a (?:rating|comment)\b/i,
+];
+const isJunk = (l) => { const t = fold(l).trim(); return JUNK.some((re) => re.test(t)) || LABEL_RE.test(headKey(l)); };
+const hasLetterAfterAmount = (l) => { const t = plainFractions(l).replace(/^[-\u2013*\u2022\u00b7\u25a2\u25a1\s]+/, ''); const q = QTY_RE.exec(t); return /\p{L}/u.test(q ? t.slice(q[0].length) : t); };
+const looksLikeIngredient = (l) => l.length <= 140 && (QTY_RE.test(plainFractions(l).replace(/^[-\u2013*\u2022\u00b7\u25a2\u25a1\s]+/, '')) || /^[-\u2013*\u2022\u00b7\u25a2\u25a1]\s/.test(l) || /^(a|an|one|two|three|pinch|dash)\s/i.test(l)) && !/[.!?]\s+\S+.*[.!?]$/.test(l) && hasLetterAfterAmount(l);
+const ingLike = (l) => !isJunk(l) && looksLikeIngredient(l);
+const isProse = (l) => l.length > 100 && /[.!?]["')\u201d]?$/.test(l);
+const looseIng = (l) => l.length <= 70 && !/[.!?]$/.test(l) && /\p{L}/u.test(l) && l.split(' ').length <= 10;
+const isHeading = (l) => isIngHead(l) || isStepHead(l) || isNoteHead(l) || isStop(l);
+const AMOUNT_ONLY = new RegExp(`^(${NUM})\\s*(.{0,14})$`);
+const amountOnly = (l) => { const m = AMOUNT_ONLY.exec(plainFractions(l)); return Boolean(m) && (!m[2].trim() || unitOf(m[2].trim()) != null); };
+const stripStepNo = (l) => l.replace(/^(?:step\s*\d{1,2}[.):]?|\d{1,2}[.):])\s+/i, '');
+const stepSection = (l) => l.length <= 90 && !/[.!?]$/.test(l) && (/\b(?:instructions?|directions?|method)\b/i.test(l) || /^for the [^.!?]{2,50}:?$/i.test(l));
+const looksLikeMarkup = (raw) => /<(?:!doctype|html|head|body|div|script|style|meta)\b/i.test(raw.slice(0, 20000));
+export const MAX_PASTE = 4 * 1024 * 1024;
+const MAX_TEXT_LINES = 30000;
+
+/** Pasted/copied text -> clean lines: checkbox glyphs split lines and a doubled "X ▢ X" / "X X" becomes one X. */
+function prepLines(raw) {
+  const out = [];
+  const push = (t) => { if (t && out[out.length - 1] !== t) out.push(t); };
+  for (const l of raw.replace(/\r\n?/g, '\n').replace(/<br\s*\/?>/gi, '\n').split('\n', MAX_TEXT_LINES)) {
+    const t = cleanText(l, CAPS.step);
+    if (!t) continue;
+    if (/[\u25a2\u25a1\u2610\u25fb\u25fd\u2b1c]/.test(t)) {
+      let prev = '';
+      for (const part of t.split(/[\u25a2\u25a1\u2610\u25fb\u25fd\u2b1c]+/)) { const q = part.trim(); if (q && q !== prev) push(q); if (q) prev = q; }
+      continue;
+    }
+    const dbl = /^(.{6,}?)\s+\1$/.exec(t);
+    push(dbl ? dbl[1] : t);
+  }
+  return out;
+}
+function servingsIn(lines, from, to) {
+  for (let j = Math.max(0, from); j < Math.min(lines.length, to); j += 1) {
+    const l = lines[j];
+    let m = /^(?:serves|servings?|yields?|makes|portions?|porzioni|personnes?|raciones|portionen|ergibt)\s*:?\s*(\d{1,3})\b/i.exec(l) ?? (l.length < 60 ? /\b(?:serves|servings:?)\s*(\d{1,3})\b/i.exec(l) : null);
+    if (!m && /^(?:servings?|yield|makes|portions?)$/i.test(l.trim()) && lines[j + 1]) m = /^\D{0,12}(\d{1,3})\b/.exec(lines[j + 1]);
+    if (m && Number(m[1]) >= 1 && Number(m[1]) <= 100) return Number(m[1]);
+  }
+  return null;
+}
+const META_LINE = /^(?:prep|cook|total|active|yield|servings?|author|makes|time|course|cuisine|category|calories|diet|recipe by|by|published|updated|modified|media|share|print|posted|photo|jump|skip|menu|home|search|log in|sign in|subscribe|i made it|save|rate|review|get this|meet the|recipe information|valoracion|remove ads|bake|recipes?|shop|about|contact)\b|\b(?:ads?|inbox|newsletter|team|votes?|votos|comentarios?|comments?)\s*$/i;
+const titleLike = (l) => {
+  const w = l.split(/\s+/).length;
+  return l.length >= 3 && l.length <= 120 && w <= 14 && !/[.!?:;]$/.test(l) && (!/,/.test(l) || w >= 4) && /^[\p{Lu}\p{N}"'\u201c(]/u.test(l) && !/^\d/.test(l) && /\p{L}/u.test(l) && !META_LINE.test(l) && !/ - |^\S+ \S+ \S+ \S+ \S+ \S+ \S+.*\)$/.test(l) && !isJunk(l) && !isHeading(l);
+};
+const wordsOf = (t) => new Set((fold(t).match(/\p{L}{4,}/gu) ?? []).map((w) => w.replace(/(?:es|s)$/, '')));
+function titleFor(lines, hi, hint, body = '') {
+  let top = hi;
+  for (let j = Math.max(0, hi - 40); j < hi; j += 1) if (LABEL_RE.test(headKey(lines[j]))) { top = j; break; }   // the card's PREP TIME / COURSE block
+  const cands = [];
+  for (let j = top - 1; j >= Math.max(0, top - 100); j -= 1) if (titleLike(lines[j])) cands.push({ l: lines[j], w: lines[j].split(/\s+/).length, d: top - j });
+  const core = fold(cleanText(hint, CAPS.title)).replace(/\s+[|\u2013\u2014-]\s+[^|\u2013\u2014-]{2,40}$/, '').replace(/\s+recipe$/, '').trim();
+  if (core.length >= 4) { const m = cands.find((c) => fold(c.l) === core) ?? cands.find((c) => fold(c.l).replace(/\s+recipe$/, '') === core); if (m) return m.l; }
+  // the title shares words with what is cooked (ingredients and steps); site chrome, bylines and "Media 1 of 2" do not.
+  // The recipe card's own title sits just above its time/servings block, so look close first, then further up.
+  const bw = wordsOf(body);
+  for (const reach of [30, 100]) {
+    const near = cands.find((c) => c.d <= reach && [...wordsOf(c.l)].some((w) => bw.has(w)));   // nearest line that names something cooked
+    if (near) return near.l;
+  }
+  return (cands.find((c) => c.w >= 3) ?? cands.find((c) => c.w >= 2) ?? cands[0])?.l ?? '';
+}
+/** The ingredient lines that follow the heading at lines[i]: { ings, strict (lines that start with an amount), end }. */
+function ingRegion(lines, i) {
+  const ings = []; let strict = 0; let miss = 0; let j = i + 1;
+  for (; j < lines.length && ings.length < 200; j += 1) {
+    const l = lines[j];
+    const next = lines[j + 1];
+    // "250 g" on one line and "de farine" on the next (Marmiton style): join them
+    if (amountOnly(l) && next && !isJunk(next) && !isHeading(next) && /^\p{L}/u.test(next)) { ings.push(`${l} ${next}`); strict += 1; miss = 0; j += 1; continue; }
+    if (isJunk(l)) continue;
+    if (!ings.length && j <= i + 4 && isNoteHead(l)) continue;   // BBC-style tab strip: "Ingredients | Nutrition"
+    if (isHeading(l) || isProse(l)) break;
+    if (/^for the\b/i.test(l)) continue;                    // a group label, not an ingredient
+    if (ingLike(l)) { ings.push(l); strict += 1; miss = 0; continue; }
+    // "softened plus extra for the tins" on its own line belongs to the ingredient above it
+    if (ings.length && /^\p{Ll}/u.test(l) && looseIng(l) && ings[ings.length - 1].length + l.length < CAPS.line) { ings[ings.length - 1] += `, ${l}`; miss = 0; continue; }
+    if (looseIng(l)) { ings.push(l); miss = 0; continue; }
+    miss += 1; if (miss > 8) break;
+  }
+  return { ings, strict, end: j };
+}
+function stepsFrom(lines, from, hadHead) {
+  const steps = [];
+  for (let j = from; j < lines.length && steps.length < CAPS.steps; j += 1) {
+    let l = lines[j];
+    if (isStop(l) || isNoteHead(l)) { if (steps.length) break; continue; }
+    if (isIngHead(l)) break;
+    if (isJunk(l) || isStepHead(l)) continue;
+    if (stepSection(l)) { steps.push(`${STEP_HEAD}${cleanText(stripParens(l), 120).replace(/[:\s]+$/, '')}`); continue; }
+    const nx = lines[j + 1];
+    // a short Title Case line over a longer one ("Air Fryer", "Stove Top", "For the sauce") names a group of steps
+    if (hadHead && nx && nx.length >= 20 && l.length <= 30 && l.split(/\s+/).length <= 3 && !/[.!?:;,)\d]/.test(l) && l.split(/\s+/).every((w) => /^\p{Lu}/u.test(w)) && !isJunk(nx) && !isHeading(nx)) { steps.push(`${STEP_HEAD}${cleanText(l, 120)}`); continue; }
+    if (/:$/.test(l) && l.length <= 40 && nx && !isJunk(nx) && !isHeading(nx) && !stepSection(nx)) { l = `${l} ${nx}`; j += 1; }   // "Drumsticks:" + its line
+    if (!hadHead && l.length <= 40) continue;
+    // three short unpunctuated lines in a row after real steps are a menu or a footer, not more steps
+    if (steps.length >= 2 && [l, lines[j + 1], lines[j + 2]].every((x) => x && x.length <= 45 && !/[.!?:)"'\u201d]$/.test(x) && /^\p{Lu}/u.test(x))) break;
+    steps.push(stripStepNo(l));
+  }
+  while (steps.length && isStepHeading(steps[steps.length - 1])) steps.pop();
+  return steps;
+}
+function readCopied(lines, pageUrl, titleHint) {
+  let hi = -1; let reg = null;
+  lines.forEach((l, i) => { if (isIngHead(l)) { const r = ingRegion(lines, i); if (r.strict > (reg?.strict ?? 0)) { hi = i; reg = r; } } });
+  if (reg) {
+    let sf = -1;
+    for (let j = reg.end; j < Math.min(lines.length, reg.end + 150); j += 1) { if (isStepHead(lines[j])) { sf = j + 1; break; } if (isIngHead(lines[j])) break; }
+    const steps = stepsFrom(lines, sf >= 0 ? sf : reg.end, sf >= 0);
+    const servings = servingsIn(lines, hi - 80, reg.end + 60);
+    return sanitizeDraft({ title: titleFor(lines, hi, titleHint, `${reg.ings.join(' ')} ${steps.join(' ').slice(0, 4000)}`) || 'Imported recipe', url: pageUrl, servings, lines: reg.ings, steps });
+  }
+  // no usable "Ingredients" block: short lines that start with an amount or a bullet are ingredients, longer sentences are steps
+  let title = ''; let servings = null; const ings = []; const steps = []; let mode = 'auto';
   for (const l of lines) {
     const s = /^(?:serves|servings|yield|yields|makes)\s*:?\s*(\d{1,3})\b/i.exec(l) ?? /\b(?:serves|servings:?)\s*(\d{1,3})\b/i.exec(l);
     if (s && l.length < 60) { if (!servings && Number(s[1]) >= 1 && Number(s[1]) <= 100) servings = Number(s[1]); continue; }
-    if (ING_H.test(l)) { mode = 'ing'; continue; }
-    if (STEP_H.test(l)) { mode = 'step'; continue; }
-    if (NOTE_H.test(l)) { mode = 'skip'; continue; }
+    if (isIngHead(l)) { mode = 'ing'; continue; }
+    if (isStepHead(l)) { mode = 'step'; continue; }
+    if (isNoteHead(l)) { mode = 'skip'; continue; }
     if (/^(prep|cook|total|active)\s*time\b/i.test(l) && l.length < 60) continue;
-    if (mode === 'skip') continue;
+    if (mode === 'skip' || isJunk(l)) continue;
     if (mode === 'ing') { if (l.length > 160 && /[.!?]$/.test(l)) { mode = 'step'; steps.push(l); } else ings.push(l); continue; }
-    if (mode === 'step') { steps.push(l.replace(/^(step\s*)?\d{1,2}[.):]\s*/i, '')); continue; }
-    // no heading yet
+    if (mode === 'step') { steps.push(stripStepNo(l)); continue; }
     if (!title && !looksLikeIngredient(l) && l.length <= 120 && !/[.!?]$/.test(l)) { title = l; continue; }
     if (looksLikeIngredient(l)) ings.push(l);
-    else if (l.length > 40) steps.push(l.replace(/^(step\s*)?\d{1,2}[.):]\s*/i, ''));
+    else if (l.length > 40) steps.push(stripStepNo(l));
   }
   if (!ings.length) return null;
   return sanitizeDraft({ title: title || 'Imported recipe', url: pageUrl, servings, lines: ings, steps });
 }
+
+/**
+ * Recipe text (or a page's copied text, or its source with JSON-LD) -> an import draft, or null.
+ * Page source / JSON with a schema.org Recipe is read first, whatever its size (IMP-3). Copied page text is
+ * read around the "Ingredients" heading that is followed by real ingredient lines (so nav menus, rating and
+ * time boxes, scaler buttons and comments are left out, IMP-1); with no such heading, short lines that start
+ * with an amount or a bullet are ingredients and longer sentences are steps. "Serves 4" sets servings.
+ */
+export const TOO_LARGE_TEXT = `That's too large to import (over ${CAPS.text.toLocaleString('en-US')} characters). Paste just the ingredients and steps.`;
+export function parseRecipeText(input, pageUrl = '', { titleHint = '' } = {}) {
+  const raw = typeof input === 'string' ? input : '';
+  if (!raw.trim()) return null;
+  if (raw.length > MAX_PASTE) throw new ImportError(TOO_LARGE_TEXT);
+  // structured data first: page source with JSON-LD, or the JSON itself (before any size refusal)
+  if (/application\/ld\+json/i.test(raw)) { const og = ogImage(raw); for (const j of jsonLdBlocks(raw)) { const r = findRecipeObject(j); if (r) return draftFromJsonLd(r, pageUrl, { og }); } }
+  const t = raw.trim();
+  if (/^[[{]/.test(t)) { try { const r = findRecipeObject(JSON.parse(t)); if (r) return draftFromJsonLd(r, pageUrl); } catch { /* not JSON: read as text */ } }
+  // L58: over the cap and not a recipe we can read is refused with a clear message (never cut mid-JSON)
+  if (raw.length > CAPS.text && looksLikeMarkup(raw)) throw new ImportError(TOO_LARGE_TEXT);
+  const d = readCopied(prepLines(raw), pageUrl, titleHint);
+  if (!d && raw.length > CAPS.text) throw new ImportError(TOO_LARGE_TEXT);
+  return d;
+}
+
 
 // ---------- the draft (preview) and saved user recipes ----------
 /**
@@ -294,15 +506,17 @@ export function sanitizeDraft(x) {
   }
   const steps = []; let total = 0;
   for (const s of Array.isArray(x.steps) ? x.steps.slice(0, 400) : []) {
-    const t = cleanText(typeof s === 'string' ? s : (isObj(s) ? s.text : ''), CAPS.step);
+    let t = cleanText(typeof s === 'string' ? s : (isObj(s) ? s.text : ''), CAPS.step);
+    if (/^##(?:\s|$)/.test(t)) { t = t.replace(/^##\s*/, '').trim(); t = t ? `${STEP_HEAD}${t.slice(0, 120)}` : ''; }
     if (!t) continue;
     if (total + t.length > CAPS.stepsTotal || steps.length >= CAPS.steps) break;
     steps.push(t); total += t.length;
   }
+  while (steps.length && isStepHeading(steps[steps.length - 1])) steps.pop();
   const mins = (v) => (Number.isInteger(v) && v >= 0 && v < 100000 ? v : null);
   const tm = isObj(x.times) ? x.times : {};
   const serv = Number.isInteger(x.servings) && x.servings >= 1 && x.servings <= 100 ? x.servings : null;
-  return { title: cleanText(x.title, CAPS.title) || 'Imported recipe', url: cleanUrl(x.url), image: '', servings: serv, times: { prep: mins(tm.prep), cook: mins(tm.cook), total: mins(tm.total) }, lines, steps };
+  return { title: cleanText(x.title, CAPS.title) || 'Imported recipe', url: cleanUrl(x.url), image: importedImage(x.image) ?? '', servings: serv, times: { prep: mins(tm.prep), cook: mins(tm.cook), total: mins(tm.total) }, lines, steps };
 }
 /** Draft -> preview model: parsed lines; noAmount marks lines without an amount (sun-tinted row). */
 export function previewOf(draft) {
@@ -346,7 +560,8 @@ export function saveUserRecipes(rows, storage = globalThis.localStorage) {
 export function prepareUserRecipes(rows) {
   const doc = { schema: RECIPES_SCHEMA, recipes: rows.map((r) => ({ id: r.id, title: r.title, cat: IMPORT_CAT, servings: r.servings, times: r.times, image: null, url: r.url || null, ing: r.lines.map((l) => parseIngredientLine(l)).filter(Boolean), steps: r.steps })) };
   const out = prepareRecipes(doc).recipes;
-  for (const r of out) r.imported = true;
+  const img = new Map(rows.map((r) => [r.id, importedImage(r.image)]));
+  for (const r of out) { r.imported = true; r.image = img.get(r.id) ?? null; }
   return out;
 }
 
@@ -401,7 +616,7 @@ export function draftFromCompact(j) {
   if (!isObj(j) || j.v !== 1) throw new ImportError('That import link is from a different version. Update the bookmarklet from About.');
   const pageUrl = cleanUrl(j.u);
   let d;
-  if (typeof j.x === 'string') d = parseRecipeText(j.x, pageUrl);
+  if (typeof j.x === 'string') { d = parseRecipeText(j.x, pageUrl, { titleHint: typeof j.t === 'string' ? j.t : '' }); if (d && !d.image) d.image = importedImage(j.im) ?? ''; }
   else {
     const toMin = (v) => (typeof v === 'number' ? (Number.isFinite(v) && v >= 0 ? Math.round(v) : null) : isoMinutes(v));
     d = sanitizeDraft({ title: j.t, url: pageUrl, image: j.im, servings: servingsOf(j.s), times: { prep: toMin(j.pt), cook: toMin(j.ct), total: toMin(j.tt) }, lines: Array.isArray(j.i) ? j.i : [], steps: stepTexts(j.p) });
@@ -444,9 +659,10 @@ export function bookmarkletSource(appUrl, { allowLocal = false } = {}) {
   if (!app) throw new Error('App URL must be https');
   const code = `(async()=>{const A=${JSON.stringify(app)};const T=(x,n)=>String(x==null?'':typeof x==='object'?(x.text||x.name||''):x).replace(/\\s+/g,' ').trim().slice(0,n);`
     + `let r=null;for(const s of document.querySelectorAll('script[type="application/ld+json"]')){let j;try{j=JSON.parse(s.textContent)}catch(e){continue}const q=[j];let k=0;while(q.length&&!r&&k++<5000){const o=q.shift();if(!o||typeof o!=='object')continue;if(Array.isArray(o)){q.push(...o);continue}if([].concat(o['@type']||[]).some(t=>String(t).toLowerCase()==='recipe')){r=o;break}for(const v of Object.values(o))if(v&&typeof v==='object')q.push(v)}if(r)break}`
-    + `let d;if(r){const p=[];const w=x=>{if(!x||p.length>=60)return;if(typeof x==='string'){p.push(T(x,2000));return}if(Array.isArray(x)){x.forEach(w);return}if(x.itemListElement)w(x.itemListElement);else p.push(T(x,2000))};w(r.recipeInstructions);`
-    + `const im=[].concat(r.image||[])[0];d={v:1,t:T(r.name,160),u:location.href.slice(0,600),im:T(typeof im==='string'?im:im&&(im.url||im.contentUrl),600),s:T([].concat(r.recipeYield||[])[0],40),pt:T(r.prepTime,20),ct:T(r.cookTime,20),tt:T(r.totalTime,20),i:[].concat(r.recipeIngredient||r.ingredients||[]).slice(0,80).map(x=>T(x,300)),p:p.filter(Boolean)}}`
-    + `else{d={v:1,t:T(document.title,160),u:location.href.slice(0,600),x:String(getSelection()+''||document.body.innerText).slice(0,40000)}}`
+    + `const O=(()=>{try{const m=document.querySelector&&document.querySelector('meta[property="og:image"],meta[name="og:image"]');return m&&m.content?new URL(m.content,location.href).href:''}catch(e){return''}})();`
+    + `let d;if(r){const p=[];const w=x=>{if(!x||p.length>=60)return;if(typeof x==='string'){p.push(T(x,2000));return}if(Array.isArray(x)){x.forEach(w);return}if(x.itemListElement){const n=T(x.name,120),k=p.length;w(x.itemListElement);if(n&&/[\\p{L}\\p{N}]/u.test(n)&&p.length>k)p.splice(k,0,'## '+n)}else p.push(T(x,2000))};w(r.recipeInstructions);`
+    + `const U=x=>typeof x==='string'?x:x&&(x.url||x.contentUrl)||'';const Q=x=>{if(x&&typeof x==='object')return(+x.width||0)*(+x.height||0)||Q(U(x));const m=/-(\\d{2,4})x(\\d{2,4})\\.\\w{3,4}(?:\\?|$)/.exec(String(x||''));return m?m[1]*m[2]:0};const L=[].concat(r.image||[]).sort((a,b)=>Q(b)-Q(a));d={v:1,t:T(r.name,160),u:location.href.slice(0,600),im:T(O||U(L[0]),600),s:T([].concat(r.recipeYield||[])[0],40),pt:T(r.prepTime,20),ct:T(r.cookTime,20),tt:T(r.totalTime,20),i:[].concat(r.recipeIngredient||r.ingredients||[]).slice(0,80).map(x=>T(x,300)),p:p.filter(Boolean)}}`
+    + `else{d={v:1,t:T(document.title,160),u:location.href.slice(0,600),im:T(O,600),x:String(getSelection()+''||document.body.innerText).slice(0,40000)}}`
     + `const b=new TextEncoder().encode(JSON.stringify(d));let z=b,f='1j.';if(window.CompressionStream){try{z=new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());f='1z.'}catch(e){z=b}}`
     + `let s='';for(let i=0;i<z.length;i+=32768)s+=String.fromCharCode(...z.subarray(i,i+32768));const P=f+btoa(s).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');`
     + `if(P.length>${MAX_FRAGMENT}){alert('This recipe is too large to send. Copy the ingredients and paste them in Import.');return}location.href=A+'#${FRAGMENT_PREFIX}'+P})()`;

@@ -1,0 +1,25 @@
+BBC Good Food
+Recipes
+Easy chocolate cake (Test Fixture)
+By A Cook
+Prep:20 mins
+Cook:35 mins
+Serves 12
+Ingredients
+Nutrition
+Units:
+Metric
+US
+For the sponge
+200g self-raising flour
+200g caster sugar
+4 eggs
+For the icing
+100g dark chocolate
+Method
+Step 1
+Heat oven to 180C/160C fan/gas 4 and line two tins.
+Step 2
+Beat everything together, divide between the tins and bake 25 mins.
+Step 3
+Melt the chocolate and spread it on the cooled cakes.

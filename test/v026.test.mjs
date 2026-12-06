@@ -70,9 +70,9 @@ test('JSON-LD: Recipe found in @graph; sections, ISO times, yield and image obje
   assert.equal(d.title, 'Chicken Street Tacos');
   assert.equal(d.servings, 4);
   assert.deepEqual(d.times, { prep: 15, cook: 15, total: 30 });
-  assert.equal(d.image, '', 'M11 (v0.2.6-alpha.1): an imported photo URL is dropped, never kept or loaded');
+  assert.equal(d.image, 'https://example-recipes.com/img/tacos.jpg', 'v0.4.4: the dish photo (https, real domain) is kept as a URL; it was dropped in 0.2.6');
   assert.equal(d.lines.length, 7);
-  assert.deepEqual(d.steps, ['Season the chicken.', 'Grill 6 minutes a side.', 'Fill the tortillas.']);
+  assert.deepEqual(d.steps, ['## Cook', 'Season the chicken.', 'Grill 6 minutes a side.', 'Fill the tortillas.'], 'v0.4.4: the section name stays as a group heading');
   assert.equal(d.url, 'https://example-recipes.com/tacos');
   assert.equal(I.parseRecipeText(JSON.stringify(LD)).title, 'Chicken Street Tacos', 'pasted JSON works too');
   assert.equal(I.isoMinutes('PT1H20M'), 80);
@@ -182,7 +182,8 @@ test('bookmarklet: reads the page JSON-LD, makes no requests, hands off through 
   const d = await I.decodePayload(I.payloadFromHash(new URL(loc.href).hash));
   assert.equal(d.title, 'Chicken Street Tacos');
   assert.equal(d.lines.length, 7);
-  assert.equal(d.steps.length, 3);
+  assert.equal(I.countSteps(d.steps), 3);
+  assert.equal(d.image, 'https://example-recipes.com/img/tacos.jpg', 'the dish photo rides along');
   // a page without JSON-LD sends its text
   const p2 = fakePage(null, { text: 'Ingredients\n2 cups cabbage\n1 carrot\nMethod\nMix and chill for twenty minutes.' });
   await vm.runInNewContext(code.replace(/^\(async\(\)=>/, 'globalThis.__p=(async()=>'), p2.ctx); await p2.ctx.__p;

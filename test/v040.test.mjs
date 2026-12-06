@@ -216,7 +216,7 @@ test('Scan UI: one Scan button by Add (desktop) and one beside Add item (phone);
   assert.match(csp, /script-src 'self' /); assert.match(csp, /worker-src 'self';/);
   assert.doesNotMatch(csp, /wasm-unsafe-eval|unsafe-eval/, 'CSP: no wasm, no eval');
   assert.match(csp, /worker-src 'self'; manifest-src/, 'CSP: no blob workers');
-  assert.equal(csp, "default-src 'self'; script-src 'self' 'sha256-06qbX/Zv2aDkgWBGgndVEBg8q/SCqI4HwrUdFMgq1Ls=' 'sha256-9qxW81StKZumPLf9BKkJyJlwEvDhbYnIcHb+1j26bk8=' 'sha256-jb5raWqqftkHAjFDFUk/eOuRPpS0k0z+XJycEzKW+qQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.wegmans.com; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'", 'CSP exactly as in 0.3.0');
+  assert.equal(csp, "default-src 'self'; script-src 'self' 'sha256-06qbX/Zv2aDkgWBGgndVEBg8q/SCqI4HwrUdFMgq1Ls=' 'sha256-9qxW81StKZumPLf9BKkJyJlwEvDhbYnIcHb+1j26bk8=' 'sha256-jb5raWqqftkHAjFDFUk/eOuRPpS0k0z+XJycEzKW+qQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.wegmans.com https:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'", 'CSP exactly as in 0.3.0');
 });
 
 test('M12: releaseCamera turns the torch off and ends every track', async () => {
