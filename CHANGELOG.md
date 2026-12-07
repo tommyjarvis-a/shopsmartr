@@ -38,7 +38,13 @@ List sync between two phones (Phase B), end-to-end encrypted, with no accounts. 
 - **L78. After the 90-day idle erase**, the same live Durable Object is treated as empty (404 `no_list` on read, and a new write can claim it) instead of answering 500 `server_error`.
 
 ### Notes
-- There is no staging Worker. After the Tester gate, the next deploy is production.
+- Steven chose to skip staging and ship this alpha straight to production.
+- **Deferred Low follow-ups, accepted as Low for this release:** L77, L72, L73, L74 and L70.
+  - **L77** is superseded by the M14 design. The merge compares the raw hybrid-logical-clock stamps (wall, then counter, then device id), so every phone ranks the same pair the same way and the phones converge. The trade-off: if one phone's clock is more than about a day off, an edit made after seeing the other phone can lose to that earlier edit. Skews within about a day still keep the later edit, because `observe()` lets the local clock catch up by at most one day.
+  - **L72.** Opening an import link, or restoring a backup, still loads the recipe's photo at preview time, before Save. The photo host sees the device IP (and possibly cookies, where the browser allows them). No list data or Referer is sent.
+  - **L73.** A photo URL whose DNS name points at a private address can still pass the device-side host filter (for example `nip.io` or `localtest.me`). The request is https on port 443 only, so in practice TLS stops an HTTP exchange. The Worker's DNS-over-HTTPS check covers link fetches, not photos the device loads.
+  - **L74.** The Worker's Origin check is CORS, not authentication: a client can send the app's Origin and use the Worker as a public-HTML proxy, rate-limited at 20 requests/minute/IP. Private targets are still refused.
+  - **L70.** The scan e2e step 15 is a race in the test itself (it waits for the orange state, then asserts the catalog hint, while the first orange can still be "Hold steady…"). The app's hint is correct. Carried as Low.
 - Approximate encrypted sizes:
   - list item: about 1.1 KB;
   - Favorites row: about 0.6 KB;
