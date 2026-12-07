@@ -2,6 +2,17 @@
 
 All notable changes to Happy Wife Helper (formerly ShopSmartR; the repo keeps the shopsmartr name). This project is in **alpha**; data and UI may change.
 
+## [0.4.5-alpha] - 2026-12-06 (alpha)
+
+The recipe link box now reads the page (through a small link-reader Worker), and item rows on every tab use one two-line layout. No new controls; the saved list (`shopsmartr:v1`) and Save list / Restore are unchanged.
+
+### Added
+- **Import from link reads the page.** Paste a recipe link and tap Import from link: the app asks its link reader at `https://recipe-link-fetch.tommyjarvis.workers.dev` for the page, then reads it with the same importer as pasted text (JSON-LD first, sanitised; a page with no JSON-LD is read as text and keeps its `og:image` photo). Same "Reading the recipe…" state and status line as before. Clear messages for offline, unreachable, blocked, not-a-page, too large, slow and rate-limited links, each pointing to the Happy Wife bookmark or pasting the text. Only the link is sent (no cookies, no referrer, no #fragment, nothing from the list). Works the same in the home-screen app.
+- **The link reader (`worker/`, Cloudflare Workers).** `GET /fetch?url=` answers only the app's Pages origin (CORS; any other or no Origin gets 403). It opens only `https` links on a public domain name (the app's `imghost.js` host rules: no IPs, no port but 443, no credentials, no `.local`/`.internal`/single-label names, not its own host), resolves the name with DNS-over-HTTPS first and refuses it if any address is private, loopback, link-local, CGNAT, multicast, reserved or an IPv4-embedding IPv6 form, follows at most 3 redirects by hand re-checking every hop, accepts only `text/html` up to 2 MB, gives up after 8 s, rate-limits per IP, forwards no client headers or cookies, sets no cookies, returns `text/plain` with `nosniff`/`no-store`, and logs nothing (Workers Logs off). No account id or token is in the repo.
+
+### Changed
+- **CSP, `connect-src` only.** `connect-src 'self'` became `connect-src 'self' https://recipe-link-fetch.tommyjarvis.workers.dev`; nothing else in the CSP changed. The origin lives in one constant, `LINK_WORKER_ORIGIN` in `src/linkfetch.js`; set to `''`, the link box goes back to the 0.4.4 note and makes no request (a test pins connect-src to exactly `'self'` plus that constant).
+
 ## [0.4.4-alpha] - 2026-12-06 (alpha)
 
 Recipe import fixes from the Tester's IMP-001 sweep of 26 real recipe sites. No new buttons, icons or panels, no new `shopsmartr:v1` fields and no new storage keys; the one CSP change is `img-src` (below).

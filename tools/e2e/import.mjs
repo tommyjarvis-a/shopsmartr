@@ -9,6 +9,7 @@ import { join, extname, normalize, resolve as resolvePath } from 'node:path';
 import { REPO, buildSite } from './build-site.mjs';
 import * as I from '../../src/importer.js';
 import { memoryStorage } from '../../src/storage.js';
+import { LINK_WORKER_ORIGIN } from '../../src/linkfetch.js';
 
 const require = createRequire(join(resolvePath(process.env.E2E_PLAYWRIGHT_DIR || process.cwd()), 'x.js'));
 let chromium;
@@ -72,8 +73,47 @@ await page.waitForSelector('.imp-preview, .rx-imp-preview, #rx-imp-steps-h', { t
 await page.waitForFunction(() => { const i = document.querySelector('.ph img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 8000 }).catch(() => {});
 ok(await page.$eval('.ph img', (i) => i.naturalWidth > 0).catch(() => false), 'import preview: the photo shows where the pot tile sat');
 ok(/Steps · 1/.test(await page.textContent('#rx-imp-steps-h').catch(() => '')), 'import preview: steps counted without the heading');
+
+// ---------- v0.4.5: the link box reads a page through the link-reader Worker (answered here; nothing leaves the machine) ----------
+if (LINK_WORKER_ORIGIN) {
+  const PAGE = readFileSync(join(REPO, 'test/fixtures/v044/wprm-sections-page.html'), 'utf8');
+  const workerReqs = [];
+  let mode = 'ok';
+  await page.route('https://cdn.example-kitchen.com/**', (r) => r.abort());   // the fixture's photo: answered here, never fetched
+  await page.route(`${LINK_WORKER_ORIGIN}/**`, (r) => {
+    workerReqs.push({ url: r.request().url(), headers: r.request().headers() });
+    const cors = { 'access-control-allow-origin': new URL(URL_).origin, 'access-control-expose-headers': 'X-Final-Url' };
+    if (mode === 'blocked') return r.fulfill({ status: 403, contentType: 'application/json', headers: cors, body: '{"error":"blocked_ip"}' });
+    return r.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', headers: { ...cors, 'x-final-url': 'https://www.example-kitchen.com/chicken/' }, body: PAGE });
+  });
+  const linkBox = async (link) => {
+    await page.goto(`${URL_}#recipes`); await page.waitForTimeout(150);
+    await page.goto(`${URL_}#recipes/import`); await page.waitForSelector('#rx-imp-link');
+    await page.fill('#rx-imp-link', link); await page.click('#rx-imp-link-btn');
+  };
+  await linkBox('https://www.example-kitchen.com/chicken/#jump');
+  await page.waitForSelector('#rx-imp-steps-h', { timeout: 8000 }).catch(() => {});
+  ok(/Steps · 5/.test(await page.textContent('#rx-imp-steps-h').catch(() => '')), 'link box: the Worker\'s page becomes a preview (5 steps, headings not counted)');
+  ok(/Simple Air Fryer Chicken/.test(await page.evaluate(() => `${document.body.innerText} ${[...document.querySelectorAll('input')].map((i) => i.value).join(' ')}`)), 'link box: title from the page\'s JSON-LD');
+  const wq = workerReqs[0];
+  ok(wq && new URL(wq.url).pathname === '/fetch' && new URL(wq.url).searchParams.get('url') === 'https://www.example-kitchen.com/chicken/', `link box: one GET to /fetch with the link, #fragment dropped (${wq?.url})`);
+  ok(wq && !wq.headers.cookie && !wq.headers.referer, 'link box: no cookie or Referer sent to the Worker');
+  ok(!(await page.$('.imp-handoff')), 'link box: no home-screen hand-off card for a fetched page');
+  mode = 'blocked';
+  await linkBox('https://www.example-kitchen.com/private');
+  await page.waitForFunction(() => document.querySelector('#rx-imp-status')?.dataset.kind === 'error', null, { timeout: 8000 }).catch(() => {});
+  ok(/can't be opened/.test(await page.textContent('#rx-imp-status').catch(() => '')), 'link box: a refused link says so, with the paste fallback');
+  await ctx.setOffline(true);
+  const before = workerReqs.length;
+  await linkBox('https://www.example-kitchen.com/chicken/');
+  await page.waitForFunction(() => document.querySelector('#rx-imp-status')?.dataset.kind === 'error', null, { timeout: 8000 }).catch(() => {});
+  ok(/offline/i.test(await page.textContent('#rx-imp-status').catch(() => '')) && workerReqs.length === before, 'link box: offline -> "You\'re offline", no request');
+  await ctx.setOffline(false);
+  const blockedElsewhere = await page.evaluate(async () => { try { await fetch('https://example.org/'); return false; } catch { return true; } });
+  ok(blockedElsewhere, 'CSP: any other origin is still refused for connections');
+}
 ok(photoReqs.every((u) => u.startsWith('https://cdn.example-recipes.com/') || u.startsWith('https://broken.example-recipes.com/')), 'the only outside requests are the photo addresses');
-ok(errors.length === 0, `no page errors ${errors.join('|').slice(0, 200)}`);
+ok(errors.filter((e) => !e.includes('example.org')).length === 0, `no page errors (the deliberate example.org CSP refusal aside) ${errors.join('|').slice(0, 200)}`);
 await browser.close();
 console.log(fails ? `${fails} FAILED` : 'ALL PASSED');
 process.exit(fails ? 1 : 0);

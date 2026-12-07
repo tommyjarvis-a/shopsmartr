@@ -1,0 +1,26 @@
+# Link reader Worker for the app's recipe link box (v0.4.5-alpha). Deploy from this folder: `npx wrangler deploy`.
+# No account id and no tokens in this file: `wrangler login` on the deploying machine (or the account id in the
+# CLOUDFLARE_ACCOUNT_ID environment variable) supplies the account at deploy time.
+#
+# Phase B (0.5.0 sync) is meant to live in this same Worker, so the app keeps ONE extra origin in its CSP
+# connect-src: add /sync/* routes in src/index.js, plus a SQLite-backed Durable Object binding and a
+# [[migrations]] block here (see README.md).
+name = "recipe-link-fetch"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+ALLOWED_ORIGIN = "https://tommyjarvis-a.github.io"
+
+# Per-IP rate limit (Workers Rate Limiting binding; counts per Cloudflare location). The code falls back to a
+# small per-isolate limiter if this binding is missing (local tests).
+[[ratelimits]]
+name = "LINK_RATE_LIMITER"
+namespace_id = "4501"
+simple = { limit = 20, period = 60 }
+
+# Nothing logged beyond Cloudflare's defaults: Workers Logs stay off and the code never calls console.
+[observability]
+enabled = false

@@ -33,7 +33,7 @@ test('M11 (v0.4.4): CSP img-src is the feed host plus https: for imported dish p
   assert.equal(img, `img-src 'self' data: blob: ${IMG_HOSTS.map((h) => `https://${h}`).join(' ')} https:`);
   assert.deepEqual([...IMG_HOSTS], ['images.wegmans.com']);
   assert.equal((csp.match(/\bhttps:(?!\/\/)/g) ?? []).length, 1, 'the one bare https: is the img-src one');
-  assert.match(csp, /connect-src 'self'(;|$)/, 'connections stay this site only');
+  assert.match(csp, /connect-src 'self'( https:\/\/recipe-link-fetch\.tommyjarvis\.workers\.dev)?(;|$)/, 'connections stay this site only');
   assert.ok(!/\*/.test(csp), 'no wildcards');
   for (const h of inlineScriptHashes(html)) assert.ok(csp.includes(h), `hash ${h} pinned`);
 });

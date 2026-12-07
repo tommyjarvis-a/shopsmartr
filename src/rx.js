@@ -7,6 +7,7 @@ import * as F from './favorites.js';
 import * as L from './list.js';
 import { makeDecoder } from './pricefeed.js';
 import * as Imp from './importer.js';
+import * as LF from './linkfetch.js';
 import { isStandalone, LIVE_URL } from './brand.js';
 import { feedImage, importedImage } from './imghost.js';
 
@@ -582,14 +583,34 @@ export function initRecipes(ctx) {
     rx.imp.error = ''; rx.imp.note = '';
     const payload = Imp.payloadFromLink(v);
     if (payload) { rx.imp.link = ''; readPayload(payload, false); render(); return; }
+    if (Imp.cleanUrl(v) && LF.linkImportEnabled()) { readLink(v); return; }
     if (Imp.cleanUrl(v)) {
-      // No proxy and no fetch: the app can't read another site. Keep the link as the source for pasted text.
+      // No link reader configured (LF.LINK_WORKER_ORIGIN is ''): the app can't read another site. Keep the link as the source for pasted text.
       rx.imp.note = `This app doesn't open other websites, so nothing leaves your phone. On that page, tap the Happy Wife bookmark (or Share › Happy Wife Import). Or copy the recipe's text and paste it below; we'll keep ${Imp.sourceDomain(v)} as the source.`;
       render(); root.querySelector('#rx-imp-text')?.focus();
       return;
     }
     rx.imp.error = v ? 'That isn\'t a web link. Paste a link that starts with https://, or paste the recipe text below.' : 'Paste a link first.';
     render(); root.querySelector('#rx-imp-link')?.focus();
+  }
+  // v0.4.5: the link box reads the page through the link-reader Worker, then the same importer as pasted text.
+  // Same "Reading the recipe…" state as a bookmarklet hand-off; errors land in the status line with the paste fallback.
+  let linkSeq = 0;
+  async function readLink(url) {
+    resetImport();
+    rx.imp.link = url; rx.imp.busy = true;
+    const my = ++linkSeq;
+    render();
+    let d = null; let err = '';
+    try {
+      const page = await LF.fetchRecipePage(url);
+      d = LF.draftFromPage(page.html, page.finalUrl);
+      if (!d) err = `Couldn't find a recipe on that page. On the page, tap the Happy Wife bookmark (or Share › Happy Wife Import), or copy the recipe's text and paste it below; we'll keep ${Imp.sourceDomain(url)} as the source.`;
+    } catch (e) { err = e instanceof LF.LinkFetchError ? e.message : LF.linkMessage('generic'); }
+    if (my !== linkSeq) return;
+    rx.imp.busy = false;
+    if (err) rx.imp.error = err; else { rx.imp.draft = d; rx.imp.came = 'fetch'; }
+    if (rx.view === 'import') { render(); if (err) root.querySelector('#rx-imp-text')?.focus(); else focusImport(); }
   }
   function importText(text) {
     rx.imp.error = ''; rx.imp.note = '';

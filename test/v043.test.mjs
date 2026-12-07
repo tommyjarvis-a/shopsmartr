@@ -196,7 +196,7 @@ test('L63/L64 wiring: replaceLine unchecks; bumpLine keeps bumpUndo across later
 test('CSP is unchanged; shopsmartr:v1 has no new fields', () => {
   const html = read('index.html');
   const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
-  assert.equal(csp, "default-src 'self'; script-src 'self' 'sha256-06qbX/Zv2aDkgWBGgndVEBg8q/SCqI4HwrUdFMgq1Ls=' 'sha256-9qxW81StKZumPLf9BKkJyJlwEvDhbYnIcHb+1j26bk8=' 'sha256-jb5raWqqftkHAjFDFUk/eOuRPpS0k0z+XJycEzKW+qQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.wegmans.com https:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'");
+  assert.equal(csp, "default-src 'self'; script-src 'self' 'sha256-06qbX/Zv2aDkgWBGgndVEBg8q/SCqI4HwrUdFMgq1Ls=' 'sha256-9qxW81StKZumPLf9BKkJyJlwEvDhbYnIcHb+1j26bk8=' 'sha256-jb5raWqqftkHAjFDFUk/eOuRPpS0k0z+XJycEzKW+qQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.wegmans.com https:; font-src 'self'; connect-src 'self' https://recipe-link-fetch.tommyjarvis.workers.dev; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'");
   const storage = read('src/storage.js');
   assert.match(storage, /shopsmartr:v1/);
   assert.doesNotMatch(read('src/scan.js'), /STORAGE_KEY|'shopsmartr:v1'/);

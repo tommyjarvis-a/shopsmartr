@@ -162,7 +162,7 @@ test('photo: the app builds an <img> with no referrer, lazy loading and the plac
   assert.equal(csp.split(';').map((s) => s.trim()).find((s) => s.startsWith('img-src')), "img-src 'self' data: blob: https://images.wegmans.com https:");
   const before = csp.replace(' https:;', ';');   // everything else is byte-for-byte what 0.4.3-alpha shipped
   assert.match(before, /default-src 'none'|default-src 'self'/);
-  assert.match(csp, /connect-src 'self'(;|$)/);
+  assert.match(csp, /connect-src 'self'( https:\/\/recipe-link-fetch\.tommyjarvis\.workers\.dev)?(;|$)/);
   assert.ok(!/unsafe-eval|unsafe-inline/.test(csp.replace(/style-src[^;]*;/, '')));
   for (const h of inlineScriptHashes(html)) assert.ok(csp.includes(h), `hash ${h} pinned`);
   assert.match(read('CHANGELOG.md'), /img-src/);
