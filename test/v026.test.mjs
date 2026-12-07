@@ -15,6 +15,7 @@ import { VERSION } from '../src/version.js';
 import { LIVE_URL } from '../src/brand.js';
 import { RX_COOK_SORT_KEY } from '../src/rx.js';
 import { inlineScriptHashes } from '../tools/csp-hashes.mjs';
+import { LINK_WORKER_ORIGIN } from '../src/linkfetch.js';
 
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 const NOW = new Date('2026-11-16T03:00:00Z');
@@ -307,7 +308,7 @@ test('CSP: hash-pinned inline scripts, only this site for connections, no eval; 
   const m = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html);
   assert.ok(m, 'CSP meta present');
   const csp = Object.fromEntries(m[1].split(';').map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
-  assert.deepEqual(csp['connect-src'], ["'self'"]);
+  assert.deepEqual(csp['connect-src'], ["'self'", ...(LINK_WORKER_ORIGIN ? [LINK_WORKER_ORIGIN] : [])], 'v0.4.5: plus only the link-reader Worker');
   assert.deepEqual(csp['object-src'], ["'none'"]);
   assert.ok(!csp['script-src'].includes("'unsafe-inline'") && !csp['script-src'].includes("'unsafe-eval'"));
   assert.deepEqual(csp['script-src'].filter((s) => s.startsWith("'sha256-")).sort(), inlineScriptHashes(html).sort(), 'every inline script is pinned (run tools/csp-hashes.mjs after editing one)');

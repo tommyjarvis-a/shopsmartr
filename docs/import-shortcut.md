@@ -70,7 +70,12 @@ repo (`src/importer.js`, `shortcutScript()`).
 
 ## Privacy and security
 
-- No network fetch: the app never downloads the recipe page; `connect-src 'self'` in the page's CSP enforces it.
+- The bookmarklet and Shortcut never send anything anywhere: the recipe goes from the page into the app through the #fragment.
+- **Import from link (v0.4.5)** sends only the pasted link (no cookies, no referrer, no #fragment, nothing from the list) to the
+  app's link reader, a Cloudflare Worker at `https://recipe-link-fetch.tommyjarvis.workers.dev` (source in `worker/`). It
+  opens public https pages only (DNS checked for private addresses, every redirect re-checked, text/html only, 2 MB, 8 s),
+  answers only the app's own origin, sets no cookies and logs nothing beyond Cloudflare's defaults. The page's CSP
+  `connect-src` allows `'self'` and that one origin.
 - **The dish photo (v0.4.4)** is the one thing an import loads from the recipe's own site. Only the photo's web address is
   saved (in the existing `image` field of the imported recipe, never the picture); the app shows it with an `<img>` that sends
   no referrer and loads lazily, and falls back to the pot tile when there is no photo or it fails. Only `https` addresses on a

@@ -33,7 +33,7 @@ test('M11 (v0.4.4): CSP img-src is the feed host plus https: for imported dish p
   assert.equal(img, `img-src 'self' data: blob: ${IMG_HOSTS.map((h) => `https://${h}`).join(' ')} https:`);
   assert.deepEqual([...IMG_HOSTS], ['images.wegmans.com']);
   assert.equal((csp.match(/\bhttps:(?!\/\/)/g) ?? []).length, 1, 'the one bare https: is the img-src one');
-  assert.match(csp, /connect-src 'self'(;|$)/, 'connections stay this site only');
+  assert.match(csp, /connect-src 'self'( https:\/\/recipe-link-fetch\.tommyjarvis\.workers\.dev)?(;|$)/, 'connections stay this site only');
   assert.ok(!/\*/.test(csp), 'no wildcards');
   for (const h of inlineScriptHashes(html)) assert.ok(csp.includes(h), `hash ${h} pinned`);
 });
@@ -77,9 +77,11 @@ test('M11: feed recipes keep Wegmans photos, other hosts are dropped', () => {
 });
 test('M11 (v0.4.4): the renderer sends imported recipes through importedImage() and feed recipes through feedImage()', () => {
   const rx = read('src/rx.js');
-  assert.match(rx, /const src = imported \? importedImage\(url\) : feedImage\(url\);/);
+  // v0.4.5: the user's own photo (a blob: object URL the page made) is the only other source; everything else is still sanitised
+  assert.match(rx, /const src = own \? \(\/\^blob:\/\.test\(String\(url\)\) \? url : ''\) : imported \? importedImage\(url\) : feedImage\(url\);/);
   assert.match(rx, /photo\(d\.image, \{ imported: true \}\)/, 'import preview shows the draft photo');
-  assert.equal((rx.match(/photo\(r\.image, \{[^}]*imported: isImp\(r\)/g) ?? []).length, 3, 'cards, Cook rows, detail hero');
+  assert.equal((rx.match(/photo\(imgOf\(r\)\.url, \{[^}]*imported: isImp\(r\)/g) ?? []).length, 3, 'cards, Cook rows, detail hero');
+  assert.match(rx, /const imgOf = \(r\) => \{ const u = isImp\(r\) \? lib\.url\(r\.id\) : null;/, 'only imported recipes can have an own photo');
   assert.ok(!/src: top\.get\(c\.slug\)\.image/.test(rx), 'category thumbnails go through feedImage');
   assert.ok(!/\bfetch\(|new Image\(|prefetch|preconnect|sendBeacon/.test(read('src/importer.js')), 'importer makes no requests');
 });

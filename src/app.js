@@ -13,6 +13,7 @@ import { toCSV, toText, favoritesToCSV, localDateStamp } from './export.js';
 import * as F from './favorites.js';
 import { NOTES } from './notes.js';
 import { nextNote } from './lovenotes.js';
+import { loveNotesOn, setLoveNotes } from './appprefs.js';
 import * as Prices from './prices.js';
 import * as C from './catalog.js';
 import { makeDecoder } from './pricefeed.js';
@@ -21,6 +22,7 @@ import { initRecipes, RX_STORE_KEY } from './rx.js';
 import * as SW from './storeswitch.js';
 import * as Scan from './scan.js';
 import * as Imp from './importer.js';
+import { getLibrary, photoBackupBytes, formatBytes } from './photos.js';
 import { watchTabbar } from './layout.js';
 
 const el = (id) => document.getElementById(id);
@@ -535,7 +537,9 @@ async function askPersist() {
 async function saveListNow() {
   // v0.2.4 full backup: list, Favorites, saved recipes, stores and this device's settings (keys.js registry).
   // v0.2.6: imported recipes (shopsmartr:userRecipes:v1) ride along in the backup's userRecipes section.
-  const doc = Bk.makeBackup({ state, favs, shopStore: loadShopStore(), appVersion: VERSION, prefs: collectPrefs(), userRecipes: Imp.loadUserRecipes() });
+  const userRecipes = Imp.loadUserRecipes();
+  const photoLib = getLibrary(); await photoLib.load();   // v0.4.5: your own recipe photos ride along (base64 JPEG)
+  const doc = Bk.makeBackup({ state, favs, shopStore: loadShopStore(), appVersion: VERSION, prefs: collectPrefs(), userRecipes, photos: await photoLib.exportAll(new Set(userRecipes.map((r) => r.id))) });
   const name = Bk.backupFilename(stamp());
   const json = Bk.backupJSON(doc);
   let shared = false;
@@ -570,7 +574,7 @@ function openLoadPicker() {
 }
 async function onLoadFile(file) {
   if (!file) return;
-  if (file.size > Bk.MAX_LOAD_BYTES) { UI.toast(Bk.TOO_LARGE); return; }   // L24: before reading it
+  if (file.size > Bk.MAX_BACKUP_BYTES) { UI.toast(Bk.TOO_LARGE_PHOTOS); return; }   // L24: before reading it (parseBackup applies the 5 MB limit to everything but photos)
   let text = '';
   try { text = await file.text(); } catch { UI.toast(Bk.NOT_A_LIST); return; }
   const r = Bk.parseBackup(text);
@@ -583,7 +587,7 @@ async function onLoadFile(file) {
   const pill = (t) => { const x = document.createElement('span'); x.textContent = t; return x; };
   const n = (k, one, v = sm[k]) => `${v} ${one}${v === 1 ? '' : 's'}`;
   el('load-stats').replaceChildren(...[n('items', 'item'), n('listStores', 'store'), `${sm.priced} priced`,
-    sm.favorites ? (sm.favorites === 1 ? '1 favorite' : `${sm.favorites} Favorites`) : '', sm.recipes ? n('recipes', 'saved recipe') : '', sm.userRecipes ? n('userRecipes', 'imported recipe') : '', sm.meals ? n('meals', 'meal') : '',
+    sm.favorites ? (sm.favorites === 1 ? '1 favorite' : `${sm.favorites} Favorites`) : '', sm.recipes ? n('recipes', 'saved recipe') : '', sm.userRecipes ? n('userRecipes', 'imported recipe') : '', sm.photos ? n('photos', 'photo') : '', sm.meals ? n('meals', 'meal') : '',
     sm.settings ? n('settings', 'setting') : '',
     sm.dropped ? `${sm.dropped} unreadable skipped` : '',
     sm.duplicates ? `${sm.duplicates} duplicate${sm.duplicates === 1 ? '' : 's'} skipped` : ''].filter(Boolean).map(pill));
@@ -631,6 +635,7 @@ function applyLoad(mode) {
   const wasEmpty = Boolean(pendingLoad.empty);
   const before = { state, favs, shopStore: loadShopStore(), listSort, prefs: collectPrefs(), userRecipes: Imp.loadUserRecipes() };
   const prefSnap = snapshotPrefs();
+  const photoSnap = getLibrary().snapshot();
   if (mode === 'replace') {
     try {
       localStorage.setItem(Bk.PRE_LOAD_BAK_KEY, JSON.stringify({ savedAt: new Date().toISOString(), list: localStorage.getItem(STORAGE_KEY), favorites: localStorage.getItem(F.FAVORITES_KEY) }));
@@ -656,10 +661,13 @@ function applyLoad(mode) {
     commit(x.state);
   };
   restore(res);
+  // v0.4.5: recipe photos. Replace with a photos section swaps this device's; Merge only adds ids it has none for; an old file leaves them.
+  if (res.photoMode !== 'keep') getLibrary().load().then(() => getLibrary().importAll(res.photos, res.photoMode)).then(() => rxApi?.reloadPhotos?.());
+  else rxApi?.reloadPhotos?.();
   // v0.2.4: settings from the file (Replace: all of them; Merge: only ones this device didn't have).
   const wrote = writePrefs(res.prefs ?? {});
   if (wrote.length) applyPrefsLive();
-  const undo = () => { restore(before); Bk.saveMerged(mergedBefore); if (wrote.length) { restorePrefs(prefSnap); applyPrefsLive(); } };
+  const undo = () => { restore(before); Bk.saveMerged(mergedBefore); getLibrary().reset(photoSnap).then(() => rxApi?.reloadPhotos?.()); if (wrote.length) { restorePrefs(prefSnap); applyPrefsLive(); } };
   if (mode === 'replace' || wasEmpty) UI.toast(Bk.restoreToast('replace', mode === 'replace' ? res : { ...res, rxOut: 0 }, wrote.length), undo, 10000);
   else UI.toast(Bk.restoreToast('merge', res, wrote.length), undo);
 }
@@ -977,19 +985,13 @@ function removeWithUndo(id) {
 const menu = () => el('export-menu');
 /** Menu rows that are showing (List-only rows are hidden by CSS on other tabs, Export rows when folded). */
 const menuItems = () => [...menu().querySelectorAll('.mi')].filter((x) => !x.hidden && x.offsetParent);
-function setExportOpen(on) {
-  const b = menu().querySelector('[data-action="export"]');
-  b.setAttribute('aria-expanded', String(on));
-  el('export-sub').hidden = !on;
-}
 function openMenu(btn) {
   const m = menu();
-  el('love-text').textContent = nextNote(NOTES);
-  renderStoreStatus();
+  // v0.4.5: love notes are a setting ("Steve's Wife?", off on a new install). Off: no note line, and no note is picked.
+  const loveOn = loveNotesOn();
+  el('love-box').hidden = !loveOn;
+  if (loveOn) el('love-text').textContent = nextNote(NOTES); else el('love-text').textContent = '';
   syncListActions();
-  setExportOpen(false);
-  const hh = rxApi?.servings() ?? 3;
-  el('household-sub').textContent = `${hh} ${hh === 1 ? 'person' : 'people'}`;
   m.hidden = false;
   const r = btn.getBoundingClientRect();
   const w = m.offsetWidth;
@@ -1027,21 +1029,11 @@ const asText = () => toText(state.items, data.byId, { date: stamp(), favorites: 
 async function menuAction(action) {
   const opener = document.querySelector('[data-menu-toggle][aria-expanded="true"]');
   closeMenu();
-  if (action === 'csv') UI.download(`${FILE_STEM}-list-${stamp()}.csv`, toCSV(state.items, data.byId, { bom: true }), 'text/csv;charset=utf-8');
-  else if (action === 'favcsv') downloadFavs();
-  else if (action === 'txt') UI.download(`${FILE_STEM}-list-${stamp()}.txt`, asText(), 'text/plain;charset=utf-8');
-  else if (action === 'save') saveList();
-  else if (action === 'load') openLoadPicker();
-  else if (action === 'copy') {
-    try { await navigator.clipboard.writeText(asText()); UI.toast('Copied the list as text'); } catch { UI.toast('Copy failed. Try Download text.'); }
-  } else if (action === 'share') {
-    try { await navigator.share({ title: 'Shopping list', text: asText() }); } catch { /* cancelled */ }
-  } else if (action === 'checkall') setAllChecked(true);
+  if (action === 'backup') openBackup(opener);
+  else if (action === 'settings') openSettings(opener);
+  else if (action === 'checkall') setAllChecked(true);
   else if (action === 'uncheck') setAllChecked(false);
   else if (action === 'clear') clearCheckedFlow(opener);
-  else if (action === 'household') openHousehold(opener);
-  else if (action === 'theme') openThemeSheet(opener);
-  else if (action === 'appicon') openIconSheet(opener);
   else if (action === 'about') openAbout(opener);
   else if (action === 'ads') openAds(opener);
 }
@@ -1196,6 +1188,67 @@ function bindAbout() {
   el('about-sheet').addEventListener('close', () => { if (aboutOpener?.isConnected && aboutOpener.offsetParent) aboutOpener.focus({ preventScroll: true }); aboutOpener = null; });
 }
 
+// ---------- Backup & restore (v0.4.5): one sheet, one file with everything ----------
+let backupOpener = null;
+/** "About 1.2 MB" for the file Back up everything would write, with its photo count (computed from the stored sizes). */
+async function estimateBackup() {
+  const out = el('backup-size');
+  out.textContent = 'Working out the size…';
+  try {
+    const lib = getLibrary(); await lib.load();
+    const userRecipes = Imp.loadUserRecipes(); const ids = new Set(userRecipes.map((r) => r.id));
+    const base = Bk.backupJSON(Bk.makeBackup({ state, favs, shopStore: loadShopStore(), appVersion: VERSION, prefs: collectPrefs(), userRecipes })).length;
+    const sizes = lib.ids().filter((id) => ids.has(id)).map((id) => lib.blob(id).size);
+    out.textContent = `Backup size: about ${formatBytes(base + photoBackupBytes(sizes))}${sizes.length ? `, including ${sizes.length} recipe ${sizes.length === 1 ? 'photo' : 'photos'}` : ''}.`;
+  } catch { out.textContent = ''; }
+}
+function openBackup(opener = null) {
+  backupOpener = opener;
+  renderStoreStatus();
+  estimateBackup();
+  el('backup-sheet').showModal();
+  el('backup-sheet').querySelector('[data-bk="save"]').focus();
+}
+function bindBackup() {
+  const sh = el('backup-sheet');
+  sh.addEventListener('click', async (e) => {
+    if (e.target === sh) { sh.close(); return; }
+    const b = e.target.closest('[data-bk]');
+    if (!b) return;
+    if (b.dataset.bk === 'save') { sh.close(); await saveList(); }
+    else if (b.dataset.bk === 'load') { sh.close(); openLoadPicker(); }   // the picker must open from this tap; Merge / Replace follows
+  });
+  sh.addEventListener('close', () => { if (backupOpener?.isConnected && backupOpener.offsetParent) backupOpener.focus({ preventScroll: true }); backupOpener = null; });
+}
+
+// ---------- Settings (v0.4.5): Theme, App icon, Household size and "Steve's Wife?" in one sheet ----------
+let settingsOpener = null;
+function syncSettings() {
+  const hh = rxApi?.servings() ?? 3;
+  el('household-sub').textContent = `${hh} ${hh === 1 ? 'person' : 'people'}`;
+  el('love-notes-check').checked = loveNotesOn();
+}
+function openSettings(opener = null) {
+  settingsOpener = opener;
+  syncSettings();
+  el('settings-sheet').showModal();
+  el('settings-sheet').querySelector('[data-set]').focus();
+}
+function bindSettings() {
+  const sh = el('settings-sheet');
+  sh.addEventListener('click', (e) => {
+    if (e.target === sh) { sh.close(); return; }
+    const b = e.target.closest('[data-set]');
+    if (!b) return;
+    if (b.dataset.set === 'theme') openThemeSheet(b);
+    else if (b.dataset.set === 'appicon') openIconSheet(b);
+    else if (b.dataset.set === 'household') openHousehold(b);
+  });
+  // checked = love notes on. Hiding only: the saved rotation is never deleted.
+  el('love-notes-check').addEventListener('change', (e) => { setLoveNotes(e.target.checked); });
+  sh.addEventListener('close', () => { if (settingsOpener?.isConnected && settingsOpener.offsetParent) settingsOpener.focus({ preventScroll: true }); settingsOpener = null; });
+}
+
 // ---------- Household size (v0.2.0) ----------
 let hhValue = 3;
 let hhOpener = null;
@@ -1309,7 +1362,6 @@ function bind() {
     const mi = e.target.closest('[data-action]');
     if (!mi) return;
     if (mi.getAttribute('aria-disabled') === 'true') { e.stopPropagation(); return; }   // stays open; nothing to do
-    if (mi.dataset.action === 'export') { e.stopPropagation(); const on = mi.getAttribute('aria-expanded') !== 'true'; setExportOpen(on); if (on) el('export-sub').querySelector('.mi:not([hidden])')?.focus(); return; }
     menuAction(mi.dataset.action);
   });
   menu().addEventListener('keydown', (e) => {
@@ -1321,7 +1373,6 @@ function bind() {
   });
   document.addEventListener('click', (e) => { if (!menu().contains(e.target)) closeMenu(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(true); });
-  if (typeof navigator.share === 'function') menu().querySelector('[data-action="share"]').hidden = false;
 }
 
 // ---------- Encrypted price feed: Shop, item sheet, suggestions ----------
@@ -2056,6 +2107,8 @@ async function init() {
   bindSort();
   bindConfirm();
   bindHousehold();
+  bindBackup();
+  bindSettings();
   bindAds();
   bindThemeSheet();
   bindIconSheet();

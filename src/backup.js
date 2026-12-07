@@ -7,6 +7,7 @@ import { serializeFavorites, deserializeFavorites, emptyFavorites, nameKey, favK
 import { emptyState, newId, storeKeyOf, normUnit, MAX_QTY } from './list.js';
 import { cleanPrefs } from './keys.js';
 import { APP_NAME, FILE_STEM } from './brand.js';
+import { cleanPhotos, PHOTO_TYPE } from './photos.js';
 import { cleanUserRecipes, CAPS as IMPORT_CAPS } from './importer.js';
 
 export const BACKUP_SCHEMA = 'shopsmartr.backup/2';
@@ -33,6 +34,9 @@ export const NOT_A_LIST = `That file isn't a ${APP_NAME} backup`;
 export const MAX_LOAD_BYTES = 5 * 1024 * 1024;
 export const MAX_LOAD_ITEMS = 5000;
 export const TOO_LARGE = `That file is too large to be a ${APP_NAME} backup (over 5 MB).`;
+/** v0.4.5: a backup with recipe photos may be bigger. The part that is not photos still has to fit MAX_LOAD_BYTES. */
+export const MAX_BACKUP_BYTES = 96 * 1024 * 1024;
+export const TOO_LARGE_PHOTOS = `That file is too large to be a ${APP_NAME} backup (over 96 MB).`;
 export const tooManyText = (n) => `That file has ${n.toLocaleString('en-US')} items. Load list takes up to ${MAX_LOAD_ITEMS.toLocaleString('en-US')}.`;
 /** saveIds this device already merged, loaded with Replace, or saved (L23/L27): { [saveId]: { at, how } }. */
 export const MERGED_KEY = 'shopsmartr:mergedSaves:v1';
@@ -52,7 +56,7 @@ const SHOP_STORE_RE = /^[\w-]{1,40}:[\w-]{1,40}$/;
  * Fields are copied by name, so nothing else in memory can leak in. The sort choice is a device
  * preference and is not saved (L22). saveId is a random UUID per saved file (L23).
  */
-export function makeBackup({ state, favs = emptyFavorites(), shopStore = '', appVersion, now = new Date(), saveId = newSaveId(), prefs = {}, userRecipes = [] }) {
+export function makeBackup({ state, favs = emptyFavorites(), shopStore = '', appVersion, now = new Date(), saveId = newSaveId(), prefs = {}, userRecipes = [], photos = [] }) {
   // Round-trip through the same cleaners the app loads with: only known fields survive.
   const list = deserialize(serialize(state));
   const fav = deserializeFavorites(serializeFavorites(favs));
@@ -67,6 +71,12 @@ export function makeBackup({ state, favs = emptyFavorites(), shopStore = '', app
     settings: { zip: list.zip, radiusMi: list.radiusMi, chains: list.chains },
     prefs: cleanPrefs(prefs),
     userRecipes: cleanUserRecipes(userRecipes),
+    // v0.4.5: your own recipe photos as base64 JPEG ({ id, type, b64 }), only when there are some; each belongs to an imported recipe
+    ...(() => {
+      const ids = new Set(cleanUserRecipes(userRecipes).map((r) => r.id));
+      const ph = cleanPhotos(photos, ids).photos;
+      return ph.length ? { photos: ph.map((x) => ({ id: x.id, type: PHOTO_TYPE, b64: x.b64 })) } : {};
+    })(),
   };
 }
 
@@ -84,9 +94,15 @@ const isObj = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 export function parseBackup(text) {
   let raw;
   if (typeof text !== 'string') return { ok: false, error: NOT_A_LIST };
-  if (text.length > MAX_LOAD_BYTES) return { ok: false, error: TOO_LARGE };
+  if (text.length > MAX_BACKUP_BYTES) return { ok: false, error: TOO_LARGE_PHOTOS };
+  if (text.length > MAX_LOAD_BYTES && !text.includes('"photos"')) return { ok: false, error: TOO_LARGE };
   try { raw = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { return { ok: false, error: NOT_A_LIST }; }
   if (!isObj(raw) || typeof raw.schema !== 'string') return { ok: false, error: NOT_A_LIST };
+  if ('photos' in raw && !Array.isArray(raw.photos)) return { ok: false, error: 'The recipe photos in this file are damaged.' };
+  if (text.length > MAX_LOAD_BYTES) {   // only photos make a backup this big: everything else must still fit the usual cap
+    const photoChars = (Array.isArray(raw.photos) ? raw.photos : []).reduce((n, x) => n + (typeof x?.b64 === 'string' ? x.b64.length : 0), 0);
+    if (text.length - photoChars > MAX_LOAD_BYTES) return { ok: false, error: TOO_LARGE };
+  }
   const m = /^shopsmartr\.backup\/(\d+)$/.exec(raw.schema);
   if (!m) return { ok: false, error: NOT_A_LIST };
   if (!BACKUP_SCHEMAS_READ.includes(m[1])) return { ok: false, error: `This backup was saved by a newer ${APP_NAME}. Update the app, then try again.` };
@@ -134,7 +150,10 @@ export function parseBackup(text) {
   const prefs = cleanPrefs(raw.prefs);
   const hasUserRecipes = Array.isArray(raw.userRecipes);
   const userRecipes = hasUserRecipes ? cleanUserRecipes(raw.userRecipes) : [];
-  const backup = { state, favs, shopStore, saveId, appVersion: raw.appVersion, createdAt: new Date(created).toISOString(), schemaVersion: Number(m[1]), hasRecipes: m[1] !== '1', prefs, hasUserRecipes, userRecipes };
+  // v0.4.5: photos, only for recipes this file carries; an older file has none (hasPhotos false: this device's photos stay)
+  const hasPhotos = Array.isArray(raw.photos);
+  const photos = hasPhotos ? cleanPhotos(raw.photos, new Set(userRecipes.map((r) => r.id))).photos : [];
+  const backup = { state, favs, shopStore, saveId, appVersion: raw.appVersion, createdAt: new Date(created).toISOString(), schemaVersion: Number(m[1]), hasRecipes: m[1] !== '1', prefs, hasUserRecipes, userRecipes, hasPhotos, photos };
   return { ok: true, backup, summary: { ...summarize(backup, dropped), duplicates: ids.dupes, renewedIds: ids.renewed } };
 }
 function freshId(seen) {
@@ -183,6 +202,7 @@ export function summarize(b, dropped = 0) {
     meals: b.favs.meals.length,
     recipes: (b.favs.recipes ?? []).length,
     ...((b.userRecipes ?? []).length ? { userRecipes: b.userRecipes.length } : {}),   // v0.2.6, only when the file has some
+    ...((b.photos ?? []).length ? { photos: b.photos.length } : {}),                  // v0.4.5
     stores: b.state.selectedStoreIds.length,
     settings: Object.keys(b.prefs ?? {}).length,
     dropped,
@@ -290,7 +310,9 @@ export function applyBackup(cur, b, mode) {
     // v0.2.6: a file with a userRecipes section replaces the imported recipes; one without keeps this device's.
     return { state: b.state, favs: { ...dedupeFavorites(b.favs).favorites, recipes: b.hasRecipes ? (b.favs.recipes ?? []) : (cur.favs.recipes ?? []) }, shopStore: b.shopStore || cur.shopStore, listSort: b.prefs?.listSort ?? cur.listSort, prefs: { ...(b.prefs ?? {}) }, userRecipes: b.hasUserRecipes ? (b.userRecipes ?? []) : (cur.userRecipes ?? []), added: b.state.items.length, combined: 0,
       // L56: imported-recipe counts for the toast (a file without the section leaves this device's alone)
-      rxIn: b.hasUserRecipes ? (b.userRecipes ?? []).length : 0, rxOut: b.hasUserRecipes ? (cur.userRecipes ?? []).length : 0, rxKept: !b.hasUserRecipes };
+      rxIn: b.hasUserRecipes ? (b.userRecipes ?? []).length : 0, rxOut: b.hasUserRecipes ? (cur.userRecipes ?? []).length : 0, rxKept: !b.hasUserRecipes,
+      // v0.4.5: a file with a photos section replaces this device's photos; one without leaves them (photos of recipes that are gone are pruned)
+      photoMode: b.hasPhotos ? 'replace' : 'keep', photos: b.hasPhotos ? b.photos : [] };
   }
   if (mode !== 'merge') throw new Error('Choose merge or replace');
   const items = mergeRows(cur.state.items, b.state.items, lineKey, true);
@@ -319,6 +341,7 @@ export function applyBackup(cur, b, mode) {
     shopStore: cur.shopStore || b.shopStore,
     listSort: cur.listSort,
     userRecipes: ur,
+    photoMode: (b.photos ?? []).length ? 'merge' : 'keep', photos: b.photos ?? [],   // merge only adds photos for ids this device has none for
     rxIn: ur.length - (cur.userRecipes ?? []).length,   // L56: imported recipes added
     // Merge only fills in settings this device doesn't have yet.
     prefs: Object.fromEntries(Object.entries(b.prefs ?? {}).filter(([k]) => !(k in (cur.prefs ?? {})))),

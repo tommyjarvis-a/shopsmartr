@@ -1,5 +1,7 @@
 // DOM rendering only. Clones <template>s from index.html and fills them with textContent,
 // so a reskin changes markup/CSS and never the logic modules.
+import { setQty, prependMeta, aislePart } from './rows.js';
+import { attachSwipe } from './swipe.js';
 import { formatQty, UNITS, linePrice, noPriceText, noMatchText, priceText, money, totals as listTotals } from './list.js';
 import { estimate, regularEach } from './catalog.js';
 
@@ -193,7 +195,7 @@ function renderItem(it, sectionKey, { onToggle, onEdit, onRemove, chainName = (c
   li.dataset.itemId = it.id;
   li.classList.toggle('done', it.checked);
   $('[data-name]', li).textContent = it.name;
-  $('[data-qty]', li).textContent = formatQty(it);
+  setQty(li, formatQty(it));
   $('[data-notes]', li).textContent = it.notes;
   // v0.2.1: tappable "in recipe" badge back to the recipe the line was added from.
   const rl = $('[data-recipe-link]', li);
@@ -260,6 +262,7 @@ function renderItem(it, sectionKey, { onToggle, onEdit, onRemove, chainName = (c
   const rm = $('[data-remove]', li);
   rm.setAttribute('aria-label', `Remove ${it.name}`);
   rm.addEventListener('click', () => onRemove(it.id));
+  attachSwipe(li);
   return li;
 }
 
@@ -381,6 +384,20 @@ export function setStar(btn, on) {
   btn.setAttribute('aria-label', on ? `Remove ${name} from Favorites` : `Add ${name} to Favorites`);
   btn.title = on ? 'In Favorites' : 'Add to Favorites';
   btn.querySelector('use').setAttribute('href', on ? '#i-star-fill' : '#i-star');
+  markFavorite(btn.closest('li'), on);
+}
+/** v0.4.5: a favorite shows a small filled yellow star first on its details line (display only; hidden when not a favorite). */
+function markFavorite(li, on) {
+  const mark = li?.querySelector('[data-fav-mark]');
+  if (!mark) return;
+  mark.hidden = !on;
+  if (on) mark.parentElement.prepend(mark);
+  // the row button's own label replaces its content for screen readers, so the state goes in that label too
+  const body = li.querySelector('[data-edit], .cat-row');
+  if (body) {
+    body.dataset.baseLabel ||= body.getAttribute('aria-label') || '';
+    if (body.dataset.baseLabel) body.setAttribute('aria-label', `${body.dataset.baseLabel}${on ? ', favorite' : ''}`);
+  }
 }
 /** Wires a star: key = favorite identity, on = current state, onStar(btn) handles the tap. */
 function initStar(btn, { key, name, on, onStar }) {
@@ -404,7 +421,7 @@ export function catRow(it, onOpen, star = null) {
   btn.dataset.idx = it.idx;
   $('[data-name]', btn).textContent = it.name;
   const sale = it.onSale && it.regularPrice;
-  $('[data-meta]', btn).textContent = [it.size, sale || it.soldByWeight ? it.unitPriceText : '', it.aisle].filter(Boolean).join(' · ');
+  prependMeta($('[data-meta]', btn), [aislePart(it.aisle), it.size, sale || it.soldByWeight ? it.unitPriceText : '']);
   fillPrice(btn, it);
   const was = $('[data-was]', btn);
   if (sale) { was.hidden = false; was.textContent = priceText(regularEach(it), it.soldByWeight); }
@@ -413,6 +430,7 @@ export function catRow(it, onOpen, star = null) {
   btn.addEventListener('click', () => onOpen(it.idx, btn));
   const sb = $('[data-fav-star]', li);
   if (star) initStar(sb, { name: it.name, ...star }); else sb.remove();
+  attachSwipe(li, { canFull: false });   // Shop results only reveal Favorite: there is nothing to remove from a catalog
   return li;
 }
 
@@ -499,7 +517,7 @@ function favRow(it, storesById, { onEdit, onAdd, onRemove }) {
   const store = storesById[it.storeId];
   if (store) li.dataset.chain = store.chain;
   $('[data-name]', li).textContent = it.name;
-  $('[data-qty]', li).textContent = formatQty(it);
+  setQty(li, formatQty(it));
   $('[data-meta]', li).textContent = favMeta(it, storesById);
   const edit = $('[data-fav-edit]', li);
   edit.setAttribute('aria-label', `Edit ${it.name}`);
@@ -512,6 +530,7 @@ function favRow(it, storesById, { onEdit, onAdd, onRemove }) {
   const rm = $('[data-fav-remove]', li);
   rm.setAttribute('aria-label', `Remove ${it.name} from Favorites`);
   rm.addEventListener('click', () => onRemove(it.id));
+  attachSwipe(li);
   return li;
 }
 

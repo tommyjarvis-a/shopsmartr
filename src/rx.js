@@ -7,8 +7,12 @@ import * as F from './favorites.js';
 import * as L from './list.js';
 import { makeDecoder } from './pricefeed.js';
 import * as Imp from './importer.js';
+import * as LF from './linkfetch.js';
+import { metaParts } from './rows.js';
+import { myRecipes } from './myrecipes.js';
 import { isStandalone, LIVE_URL } from './brand.js';
 import { feedImage, importedImage } from './imghost.js';
+import { getLibrary } from './photos.js';
 
 export const RX_MANIFEST_URL = 'data/recipes.json';
 export const RX_SLOT = 'aes-recipes';
@@ -66,16 +70,20 @@ function icon(id, cls = 'icon icon-18') {
  * v0.4.4: an imported recipe shows the dish photo from its own site (https, a real domain, <img> only, no referrer,
  * lazy); with no photo, or when it fails to load, the pot tile stays.
  */
-function photo(url, { eager = false, imported = false } = {}) {
+function photo(url, { eager = false, imported = false, own = false } = {}) {
   const box = h('div', { class: 'ph' });
   const fallback = () => { box.replaceChildren(h('span', { class: 'ph-none' }, icon('i-pot', 'icon'))); };
-  const src = imported ? importedImage(url) : feedImage(url);
+  // v0.4.5: the user's own photo (an object URL made by this page) comes first; then the imported image; then the placeholder
+  const src = own ? (/^blob:/.test(String(url)) ? url : '') : imported ? importedImage(url) : feedImage(url);
   if (!src) { fallback(); return box; }
   const img = h('img', { src, alt: '', loading: eager ? 'eager' : 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
   img.addEventListener('error', fallback, { once: true });
   box.append(img);
   return box;
 }
+/** Photo source for a recipe: { url, own } with the user's photo (if any) ahead of the recipe's own image. */
+const lib = getLibrary();
+const imgOf = (r) => { const u = isImp(r) ? lib.url(r.id) : null; return u ? { url: u, own: true } : { url: r.image, own: false }; };
 const isImp = (r) => !!(r.imported || r.source === 'import' || /^u-/.test(String(r.id ?? '')));
 function ratingSlot(r, big = false) {
   if (!R.hasRating(r)) return null;   // no ratings: the slot isn't rendered at all
@@ -248,7 +256,7 @@ export function initRecipes(ctx) {
       try { history.replaceState(history.state, '', `${location.pathname}${location.search}#recipes/import`); } catch { /* sandboxed */ }
       if (payload) readPayload(payload, true);
     }
-    rx.view = ['browse', 'cook', 'import'].includes(view) ? view : view === 'r' && id ? 'detail' : 'landing';
+    rx.view = ['browse', 'cook', 'import', 'mine', 'saved'].includes(view) ? (view === 'saved' ? 'mine' : view) : view === 'r' && id ? 'detail' : 'landing';
     rx.id = rx.view === 'detail' ? decodeURIComponent(id) : null;
     if (rx.view === 'cook' && prev !== 'cook/null') rx.cookShown = PAGE;
     if (rx.view === 'import' && prev !== 'import/null' && !(parts.length > 1 && parts[1]) && !rx.imp.busy) resetImport();
@@ -293,7 +301,7 @@ export function initRecipes(ctx) {
     const t = R.timeText(r.time);
     return h('li', { class: `rx-card${small ? ' sm' : ''}` },
       h('a', { class: 'rx-card-link', href: `#recipes/r/${encodeURIComponent(r.id)}` },
-        withTag(photo(r.image, { imported: isImp(r) }), r),
+        withTag(photo(imgOf(r).url, { imported: isImp(r), own: imgOf(r).own }), r),
         h('span', { class: 'bd' },
           h('span', { class: 'ttl', text: r.title }),
           small ? null : h('span', { class: 'rx-meta' }, t ? h('span', { class: 'm' }, icon('i-clock', 'icon icon-14'), t) : null, ratingSlot(r)),
@@ -337,6 +345,35 @@ export function initRecipes(ctx) {
   const nCats = () => Object.keys(rx.data?.categories ?? rx.manifest?.categories ?? {}).length;
   const fmt = (n) => n.toLocaleString('en-US');
 
+  /** One Recipes-root banner: a strip of three tiles (photos or placeholders), a title, a one-line description and a chevron. */
+  function banner({ href, ttl, d, tiles }) {
+    return h('a', { class: 'rx-choice photo', href },
+      h('span', { class: 'strip', 'aria-hidden': 'true' }, ...tiles),
+      h('span', { class: 'txt' }, h('span', { class: 'ttl', text: ttl }), h('span', { class: 'd', text: d })),
+      h('span', { class: 'go' }, icon('i-chev-r', 'icon')));
+  }
+
+  /** Cook from my list sits at the top of Browse (a separate page, not a filter, so a row rather than a chip). */
+  function cookLink() {
+    if (!(rx.status === 'ready' || rx.user.length)) return null;
+    const near = nearCount();
+    return h('a', { class: 'rx-sub-row', href: '#recipes/cook' },
+      h('span', { class: 'ico', 'aria-hidden': 'true' }, icon('i-list', 'icon icon-20')),
+      h('span', { class: 't' }, 'Cook from my list', h('small', { text: near ? `${fmt(near)} ${near === 1 ? 'recipe is' : 'recipes are'} 1–2 items away` : 'Recipes that use what\'s already on your list' })),
+      icon('i-chev-r', 'icon icon-20'));
+  }
+
+  /** Every recipe the user saved or imported, once each (myrecipes.js). */
+  function myList() { return myRecipes({ saved: F.savedRecipes(ctx.getFavs()), user: rx.user.map((r) => ({ ...r, importedAt: rowOf(r.id)?.importedAt })), byId: rx.byId }); }
+
+  function mineView() {
+    const mine = myList();
+    const kids = [h('div', { class: 'rx-top' }, back('#recipes'), h('div', { class: 't' }, h('h1', { tabindex: '-1', text: 'My Recipes' }), h('div', { class: 's', text: mine.length ? `${fmt(mine.length)} ${mine.length === 1 ? 'recipe' : 'recipes'}` : 'No recipes yet' })))];
+    if (!mine.length) kids.push(h('div', { class: 'empty' }, h('p', { text: 'No saved recipes yet. Star a recipe to keep it here, or import one.' }), h('div', { class: 'row-actions' }, h('a', { class: 'btn btn-secondary mt-2', href: '#recipes/browse', text: 'Browse recipes' }), h('a', { class: 'btn btn-secondary mt-2', href: '#recipes/import', text: 'Import a recipe' }))));
+    else kids.push(h('ul', { class: 'rx-grid', 'aria-label': 'My Recipes' }, ...mine.map((e) => card(e.recipe))));
+    return kids;
+  }
+
   function landing() {
     const favs = ctx.getFavs();
     const saved = F.savedRecipes(favs);
@@ -347,38 +384,19 @@ export function initRecipes(ctx) {
     ];
     const sb = stateBox();
     if (sb) kids.push(sb);
-    const choices = [];
-    if (rx.status === 'ready' || rx.user.length) {
-      const near = nearCount();
-      choices.push(h('a', { class: 'rx-choice', href: '#recipes/cook' },
-        h('span', { class: 'ico', 'aria-hidden': 'true' }, icon('i-list', 'icon')),
-        h('span', { class: 'txt' }, h('span', { class: 'ttl', text: 'Cook from my list' }),
-          h('span', { class: 'd', text: 'Recipes that use what\'s already on your list' }),
-          near ? h('span', { class: 'rx-pill mt-1', text: `${fmt(near)} ${near === 1 ? 'is' : 'are'} 1–2 items away` }) : null),
-        h('span', { class: 'go' }, icon('i-chev-r', 'icon'))));
-    }
+    // v0.4.5: the root is three matching banners: Browse (Cook from my list lives inside it), Saved, Import.
+    const banners = [];
     if (rx.status === 'ready' || rx.status === 'locked') {
-      choices.push(
-        h('a', { class: 'rx-choice photo', href: '#recipes/browse' },
-          h('span', { class: 'strip', 'aria-hidden': 'true' }, ...[0, 1, 2].map((i) => (pics[i] ? photo(pics[i].image, { eager: true }) : h('span', { class: 'ph' })))),
-          h('span', { class: 'txt' }, h('span', { class: 'ttl', text: 'Browse recipes' }),
-            h('span', { class: 'd', text: `${fmt(count())} Wegmans recipes in ${nCats()} categories` })),
-          h('span', { class: 'go' }, icon('i-chev-r', 'icon'))));
+      banners.push(banner({ href: '#recipes/browse', ttl: 'Browse recipes', d: `${fmt(count())} Wegmans recipes in ${nCats()} categories`,
+        tiles: [0, 1, 2].map((i) => (pics[i] ? photo(pics[i].image, { eager: true }) : h('span', { class: 'ph' }))) }));
     }
-    if (choices.length) kids.push(h('div', { class: 'rx-choices' }, ...choices));
-    if (saved.length) {
-      kids.push(h('div', { class: 'rx-sec-h' }, h('h2', { text: 'Saved recipes' }), h('a', { class: 'rx-link', href: '#favorites', onclick: () => ctx.openFavRecipes(), text: `See all ${saved.length} ›` })));
-      kids.push(h('ul', { class: 'rx-scroller', 'aria-label': 'Saved recipes' }, ...saved.slice(0, 12).map((s) => card(rx.byId.get(s.id) ?? { ...s, ing: [], time: null }, { small: true }))));
-    }
-    if (rx.user.length) {
-      const mine = [...rx.user].sort((a, b) => (rowOf(b.id)?.importedAt ?? '').localeCompare(rowOf(a.id)?.importedAt ?? ''));
-      kids.push(h('div', { class: 'rx-sec-h' }, h('h2', { text: 'My recipes' }), h('span', { class: 'faint', text: `${mine.length} imported` })));
-      kids.push(h('ul', { class: 'rx-scroller', 'aria-label': 'My recipes' }, ...mine.slice(0, 24).map((r) => card(r, { small: true }))));
-    }
-    kids.push(h('a', { class: 'rx-import-row', href: '#recipes/import' },
-      h('span', { class: 'ico', 'aria-hidden': 'true' }, icon('i-link', 'icon icon-20')),
-      h('span', { class: 't' }, 'Import a recipe', h('small', { text: 'From a recipe site, or paste the recipe' })),
-      icon('i-chev-r', 'icon icon-20')));
+    const mine = myList();
+    const sp = mine.map((e) => e.recipe).filter((x) => x.image || imgOf(x).own).slice(0, 3);
+    banners.push(banner({ href: '#recipes/mine', ttl: 'My Recipes', d: mine.length ? `${fmt(mine.length)} ${mine.length === 1 ? 'recipe' : 'recipes'}` : 'No recipes yet. Save or import one.',
+      tiles: sp.length ? [0, 1, 2].map((i) => (sp[i] ? photo(imgOf(sp[i]).url, { eager: true, imported: isImp(sp[i]), own: imgOf(sp[i]).own }) : h('span', { class: 'ph' }))) : [h('span', { class: 'ph' }), h('span', { class: 'ph' }, icon('i-star', 'icon')), h('span', { class: 'ph' })] }));
+    banners.push(banner({ href: '#recipes/import', ttl: 'Import a recipe', d: 'From a recipe site, or paste the recipe',
+      tiles: [h('span', { class: 'ph' }), h('span', { class: 'ph' }, icon('i-link', 'icon')), h('span', { class: 'ph' })] }));
+    kids.push(h('div', { class: 'rx-choices' }, ...banners));
     kids.push(h('p', { class: 'faint rx-foot' }, `Servings start at your household size (${rx.servings}). `,
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => ctx.openHousehold(), text: 'Change' })));
     return kids;
@@ -399,6 +417,8 @@ export function initRecipes(ctx) {
   function browse() {
     const b = rx.browse;
     const kids = [h('div', { class: 'rx-top' }, back('#recipes'), h('div', { class: 't' }, h('h1', { tabindex: '-1', text: 'Browse recipes' }), h('div', { class: 's', text: `${fmt(count())} recipes` })))];
+    const cook = cookLink();
+    if (cook) kids.push(cook);
     const sb = stateBox();
     if (sb) { kids.push(sb); return kids; }
     const catLabel = b.cat ? R.categoryLabel(b.cat) : '';
@@ -492,7 +512,7 @@ export function initRecipes(ctx) {
     const miss = c.missing.length;
     return h('li', {},
       h('a', { class: 'rx-row', href: `#recipes/r/${encodeURIComponent(r.id)}` },
-        h('span', { class: 'th' }, withTag(photo(r.image, { imported: isImp(r) }), r)),
+        h('span', { class: 'th' }, withTag(photo(imgOf(r).url, { imported: isImp(r), own: imgOf(r).own }), r)),
         h('span', { class: 'bd' },
           h('span', { class: 'ttl', text: r.title }),
           h('span', { class: 'cov' }, h('span', { class: 'lbl', text: `${c.have} of ${c.total} on your list` }), bar),
@@ -501,7 +521,7 @@ export function initRecipes(ctx) {
   }
   function cook() {
     const items = ctx.getState().items;
-    const kids = [h('div', { class: 'rx-top' }, back('#recipes'), h('div', { class: 't' }, h('h1', { tabindex: '-1', text: 'Cook from my list' }),
+    const kids = [h('div', { class: 'rx-top' }, back('#recipes/browse'), h('div', { class: 't' }, h('h1', { tabindex: '-1', text: 'Cook from my list' }),
       h('div', { class: 's', text: `Using the ${fmt(items.length)} item${items.length === 1 ? '' : 's'} on your list` })))];
     const sb = rx.status === 'ready' ? null : stateBox();
     if (sb && !rx.user.length) { kids.push(sb); return kids; }
@@ -582,14 +602,34 @@ export function initRecipes(ctx) {
     rx.imp.error = ''; rx.imp.note = '';
     const payload = Imp.payloadFromLink(v);
     if (payload) { rx.imp.link = ''; readPayload(payload, false); render(); return; }
+    if (Imp.cleanUrl(v) && LF.linkImportEnabled()) { readLink(v); return; }
     if (Imp.cleanUrl(v)) {
-      // No proxy and no fetch: the app can't read another site. Keep the link as the source for pasted text.
+      // No link reader configured (LF.LINK_WORKER_ORIGIN is ''): the app can't read another site. Keep the link as the source for pasted text.
       rx.imp.note = `This app doesn't open other websites, so nothing leaves your phone. On that page, tap the Happy Wife bookmark (or Share › Happy Wife Import). Or copy the recipe's text and paste it below; we'll keep ${Imp.sourceDomain(v)} as the source.`;
       render(); root.querySelector('#rx-imp-text')?.focus();
       return;
     }
     rx.imp.error = v ? 'That isn\'t a web link. Paste a link that starts with https://, or paste the recipe text below.' : 'Paste a link first.';
     render(); root.querySelector('#rx-imp-link')?.focus();
+  }
+  // v0.4.5: the link box reads the page through the link-reader Worker, then the same importer as pasted text.
+  // Same "Reading the recipe…" state as a bookmarklet hand-off; errors land in the status line with the paste fallback.
+  let linkSeq = 0;
+  async function readLink(url) {
+    resetImport();
+    rx.imp.link = url; rx.imp.busy = true;
+    const my = ++linkSeq;
+    render();
+    let d = null; let err = '';
+    try {
+      const page = await LF.fetchRecipePage(url);
+      d = LF.draftFromPage(page.html, page.finalUrl);
+      if (!d) err = `Couldn't find a recipe on that page. On the page, tap the Happy Wife bookmark (or Share › Happy Wife Import), or copy the recipe's text and paste it below; we'll keep ${Imp.sourceDomain(url)} as the source.`;
+    } catch (e) { err = e instanceof LF.LinkFetchError ? e.message : LF.linkMessage('generic'); }
+    if (my !== linkSeq) return;
+    rx.imp.busy = false;
+    if (err) rx.imp.error = err; else { rx.imp.draft = d; rx.imp.came = 'fetch'; }
+    if (rx.view === 'import') { render(); if (err) root.querySelector('#rx-imp-text')?.focus(); else focusImport(); }
   }
   function importText(text) {
     rx.imp.error = ''; rx.imp.note = '';
@@ -695,17 +735,43 @@ export function initRecipes(ctx) {
     ctx.toast(`Saved ${row.title} to Favorites › Recipes`);
     location.hash = `#recipes/r/${encodeURIComponent(row.id)}`;
   }
+  /** v0.4.5: Add / Change / Remove photo for an imported or typed recipe (not the feed's own recipes). */
+  let photoBusy = false;
+  function photoBar(r) {
+    if (!isImp(r)) return null;
+    const mine = !!lib.url(r.id);
+    const input = h('input', { type: 'file', accept: 'image/*', class: 'sr-only', id: 'rx-photo-file', tabindex: '-1', 'aria-hidden': 'true' });
+    const pick = h('button', { type: 'button', class: 'btn btn-secondary btn-sm', id: 'rx-photo-pick', disabled: photoBusy, onclick: () => { input.value = ''; input.click(); } }, icon(mine ? 'i-edit' : 'i-plus', 'icon icon-18'), mine ? 'Change photo' : 'Add photo');
+    const rm = mine ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'rx-photo-remove', disabled: photoBusy, onclick: async () => {
+      const kept = lib.blob(r.id);
+      await lib.remove(r.id); render({ keepScroll: true });
+      ctx.toast('Photo removed', async () => { if (kept && await lib.set(r.id, kept)) render({ keepScroll: true }); }, 8000);
+    } }, icon('i-trash', 'icon icon-18'), 'Remove photo') : null;
+    const status = h('p', { class: 'rx-photo-status faint', role: 'status', 'aria-live': 'polite' });
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      photoBusy = true; pick.disabled = true; if (rm) rm.disabled = true; status.textContent = 'Saving photo…';
+      const res = await lib.add(r.id, file);
+      photoBusy = false;
+      if (res.ok) { render({ keepScroll: true }); ctx.toast(mine ? 'Photo changed' : 'Photo added'); }
+      else { pick.disabled = false; if (rm) rm.disabled = false; status.textContent = res.error; ctx.toast(res.error); }
+    });
+    return h('div', { class: 'rx-photobar' }, h('div', { class: 'rx-photobtns' }, pick, rm, input), status);
+  }
   function deleteImported(r) {
     const row = rowOf(r.id);
     if (!row) return;
     const favs = ctx.getFavs();
     const favRow = (favs.recipes ?? []).find((x) => x.id === r.id);
     if (!Imp.saveUserRecipes(rx.userRows.filter((x) => x.id !== r.id))) { ctx.toast('Couldn\'t delete it. Try again.'); return; }
+    const keptPhoto = lib.blob(r.id);   // v0.4.5: deleting a recipe deletes its photo too (Undo puts it back)
+    lib.remove(r.id);
     loadUser();
     if (favRow) ctx.commitFavs(F.unsaveRecipe(favs, r.id));
     location.hash = '#recipes';
     ctx.toast(`Deleted ${r.title}`, () => {
-      if (!rowOf(row.id)) { Imp.saveUserRecipes([row, ...rx.userRows]); loadUser(); }
+      if (!rowOf(row.id)) { Imp.saveUserRecipes([row, ...rx.userRows]); loadUser(); if (keptPhoto) lib.set(row.id, keptPhoto).then(() => render({ keepScroll: true })); }
       const f = ctx.getFavs(); if (favRow && !F.isRecipeSaved(f, row.id)) ctx.commitFavs({ ...f, recipes: [favRow, ...f.recipes] });
       render({ keepScroll: true });
     }, 8000);
@@ -807,10 +873,11 @@ export function initRecipes(ctx) {
       const price = o?.buy.total != null ? `≈ ${L.money(o.buy.total)}` : (priceCtx()?.cands ? 'No match' : '');
       right = price ? h('span', { class: 'r', text: price }) : null;
     }
-    return h('li', { class: `ing ${have ? 'have' : 'need'}` }, h('span', { class: 'mk', 'aria-hidden': 'true' }, have ? icon('i-check', 'icon icon-16') : null),
-      h('span', { class: 'b' }, l.amount ? h('span', { class: 'q', text: `${l.amount} ` }) : null, h('span', { class: 'nm', text: l.name }),
-        !have && (l.sub || o?.buy.buys) ? h('span', { class: 'sub', text: [l.sub, o?.buy.buys].filter(Boolean).join(' · ') }) : (have && l.sub ? h('span', { class: 'sub', text: l.sub }) : null)),
-      right);
+    // v0.4.5: the shared two-line row (rows.js): amount + name on top, the store or price and notes under it
+    const sub = !have ? [l.sub, o?.buy.buys] : [l.sub];
+    return h('li', { class: `ing r2 ${have ? 'have' : 'need'}` }, h('span', { class: 'mk', 'aria-hidden': 'true' }, have ? icon('i-check', 'icon icon-16') : null),
+      h('span', { class: 'b r2-body' }, h('span', { class: 'r2-name' }, l.amount ? h('span', { class: 'q', text: `${l.amount} ` }) : null, h('span', { class: 'nm', text: l.name })),
+        h('span', { class: 'r2-meta' }, !have && o?.it.aisle ? h('span', { class: 'r2-aisle', text: o.it.aisle }) : null, right, ...metaParts(sub.filter(Boolean).map((t) => ({ text: t, cls: 'sub' }))))));
   }
   function detail() {
     const r = rx.byId.get(rx.id);
@@ -823,7 +890,7 @@ export function initRecipes(ctx) {
     const t = R.timeText(r.time);
     const crumb = r.imported ? h('a', { class: 'crumb desk-only', href: '#recipes' }, icon('i-back', 'icon icon-16'), 'My recipes')
       : h('a', { class: 'crumb desk-only', href: '#recipes/browse', onclick: () => { rx.browse.cat = r.cat; rx.browse.shown = PAGE; } }, icon('i-back', 'icon icon-16'), R.categoryLabel(r.cat));
-    const hero = h('div', { class: 'rx-hero' }, withTag(photo(r.image, { eager: true, imported: isImp(r) }), r), h('span', { class: 'mob-only' }, back(r.imported ? '#recipes' : '#recipes/browse')), rxStar(r));
+    const hero = h('div', { class: 'rx-hero' }, withTag(photo(imgOf(r).url, { eager: true, imported: isImp(r), own: imgOf(r).own }), r), h('span', { class: 'mob-only' }, back(r.imported ? '#recipes/mine' : '#recipes/browse')), rxStar(r));
     hero.querySelector('.back')?.classList.add('ovl', 'l');
     const stepper = h('div', { class: 'stepper' },
       h('button', { type: 'button', 'aria-label': 'Fewer servings', 'aria-disabled': String(serv <= 1), onclick: () => { if (serv > 1) { rx.detailServ = serv - 1; renderKeep('[aria-label="Fewer servings"]'); } } }, icon('i-minus', 'icon icon-20')),
@@ -852,7 +919,7 @@ export function initRecipes(ctx) {
         'Prices are a saved snapshot, not checkout prices. ', h('button', { type: 'button', class: 'btn btn-ghost btn-sm', id: 'rx-imp-delete', onclick: () => deleteImported(r) }, icon('i-trash', 'icon icon-18'), 'Delete recipe'))
       : r.url ? h('p', { class: 'faint rx-foot' }, 'Recipe from ', h('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer', text: 'wegmans.com' }), '. Prices are a saved snapshot, not checkout prices.') : null;
     renderSide(r, m, pc);
-    return [crumb, h('div', { class: 'rx-dtop' }, hero, info),
+    return [crumb, h('div', { class: 'rx-dtop' }, h('div', { class: 'rx-herocol' }, hero, photoBar(r)), info),
       h('section', { class: 'rx-ingsec', 'aria-labelledby': 'rx-ing-h' },
         h('div', { class: 'rx-sec-h' }, h('h2', { class: 'rx-h2', id: 'rx-ing-h', text: 'Ingredients' }), h('span', { class: 'rx-have-n', text: `${m.have.length} of ${total} on your list` })),
         groups, pantry),
@@ -1039,9 +1106,9 @@ export function initRecipes(ctx) {
         const cb = h('input', { type: 'checkbox', class: 'cbx', id, 'aria-label': `Add ${o ? o.it.name : l.name}` });
         cb.checked = on;
         cb.addEventListener('change', () => { if (cb.checked) rx.off.delete(k); else rx.off.add(k); renderKeep(null); side.querySelector(`#${CSS.escape(id)}`)?.focus(); });
-        return h('div', { class: `row mini-add${on ? '' : ' off'}` }, h('span', { class: 'cbx-wrap' }, cb),
-          h('label', { class: 'b', for: id }, h('span', { class: 'nm', text: o ? o.it.name : l.name }), h('span', { class: 'sub', text: `For ${lineLabel(l)}${o ? '' : (pc?.cands ? ' · no match, added as text' : '')}` })),
-          h('span', { class: 'v', text: o?.buy.total != null ? L.money(o.buy.total) : '' }));
+        return h('div', { class: `row mini-add r2${on ? '' : ' off'}` }, h('span', { class: 'cbx-wrap' }, cb),
+          h('label', { class: 'b r2-body', for: id }, h('span', { class: 'r2-name nm', text: o ? o.it.name : l.name }),
+            h('span', { class: 'r2-meta' }, ...metaParts([o ? o.it.aisle && { text: o.it.aisle, cls: 'r2-aisle' } : null, o?.buy.total != null ? { text: L.money(o.buy.total), cls: 'price' } : null, { text: `For ${lineLabel(l)}${o ? '' : (pc?.cands ? ' · no match, added as text' : '')}`, cls: 'sub r2-fill' }]))));
       });
       const n = ps.length;
       kids.push(h('section', { class: 'add-panel', 'aria-labelledby': 'rx-side-h' },
@@ -1083,6 +1150,7 @@ export function initRecipes(ctx) {
     if (rx.view === 'browse') { root.replaceChildren(...browse()); if (rx.data && rx.status === 'ready') renderResults(); } else if (rx.view === 'detail') root.replaceChildren(...detail());
     else if (rx.view === 'cook') root.replaceChildren(...cook());
     else if (rx.view === 'import') root.replaceChildren(...importView());
+    else if (rx.view === 'mine') root.replaceChildren(...mineView());
     else root.replaceChildren(...landing());
     if (rx.view !== 'detail') { side?.replaceChildren(); if (sheet.open) sheet.close(); }
     if (keepScroll) window.scrollTo(0, y);
@@ -1120,8 +1188,20 @@ export function initRecipes(ctx) {
 
   loadUser();
   load();
+  // v0.4.5: read the user's photos once, then tidy: a merged duplicate gives its photo to the surviving recipe, and photos of
+  // recipes that no longer exist are removed. Pruning only runs when the recipe store itself was readable.
+  async function startPhotos() {
+    await lib.load();
+    try {
+      const entries = myList();
+      await lib.adopt(entries);
+      if (globalThis.localStorage?.getItem(Imp.USER_RECIPES_KEY) != null) await lib.prune(new Set(rx.userRows.map((x) => x.id)));
+    } catch { /* tidying is best effort */ }
+    render({ keepScroll: true });
+  }
+  startPhotos();
   return {
-    show, render: () => render({ keepScroll: true }), syncStars: () => { syncStars(); renderFavGrid(); }, retryCache: tryCache,
+    show, render: () => render({ keepScroll: true }), syncStars: () => { syncStars(); renderFavGrid(); if (rx.view === 'mine') render({ keepScroll: true }); }, retryCache: tryCache,
     setServings(n) { rx.servings = Math.max(1, Math.min(MAX_SERV, n)); saveHousehold(rx.servings); rx.costMemo.clear(); rx.detailServ = rx.servings; render({ keepScroll: true }); },
     /** v0.2.4: re-read the device prefs a full restore may have written (household, swaps, match store). */
     reloadPrefs() { rx.servings = loadHousehold(); rx.detailServ = rx.servings; rx.swaps = loadSwaps(); rx.matchStore = loadRxStore(); rx.swapVer = (rx.swapVer ?? 0) + 1; rx.costMemo.clear(); render({ keepScroll: true }); },
@@ -1129,5 +1209,7 @@ export function initRecipes(ctx) {
     /** v0.2.6: re-read imported recipes after a backup restore (or its Undo). */
     reloadUser() { loadUser(); rx.cands.clear(); render({ keepScroll: true }); },
     userCount: () => rx.userRows.length,
+    /** v0.4.5: re-read the photos after a backup restore (or its Undo). */
+    reloadPhotos: () => startPhotos(),
   };
 }

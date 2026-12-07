@@ -35,6 +35,13 @@ export function advance(cycle, n, rng = Math.random) {
   return { index, cycle: { ...c, pos: c.pos + 1, last: index } };
 }
 
+/** A saved rotation reduced to what it must be (v1, a permutation of n, a position), or null. For restoring from a backup. */
+export function cleanCycle(c) {
+  if (!c || typeof c !== 'object' || !Number.isInteger(c.n) || c.n < 1 || c.n > 2000) return null;
+  if (!validCycle(c, c.n)) return null;
+  return { v: 1, n: c.n, order: c.order.slice(), pos: c.pos, last: Number.isInteger(c.last) ? c.last : -1 };
+}
+
 export function loadCycle(storage) {
   try { return JSON.parse(storage.getItem(NOTES_KEY)); } catch { return null; }
 }
