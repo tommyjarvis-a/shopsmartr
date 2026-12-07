@@ -1481,3 +1481,51 @@ body, .app { min-height: 100vh; min-height: 100dvh; }
   .main { padding-bottom: calc(var(--tabbar-h) + 98px); }
   body.has-total .main { padding-bottom: calc(var(--tabbar-h) + 158px); }
 }
+
+/* ===== v0.4.5: one two-line item row for every tab (List, Shop, Recipes, Favorites, Stores) =====
+   .r2 row: one fixed height for a 2-line name plus the details line; the name block is always 2 lines tall, so a
+   short name sits at the top and the details line is in the same place on every row (also with no details).
+   .r2-body: the tappable name + details block. .r2-name: up to 2 lines, then an ellipsis.
+   .r2-meta: one small muted details line; its visible parts are separated by "·" (hidden or empty parts skipped).
+   .r2-aisle: the aisle, bold in the accent text colour (AA 4.5:1 checked in every theme, light and dark).
+   .r2-low / .r2-high: side controls that line up with the details line / the name line (all stay 44px). */
+:root { --r2-h: 72px; --r2-pad: 8px; --r2-name-fs: 15px; --r2-name-lh: 19px; --r2-meta-fs: 12px; --r2-meta-lh: 16px; }
+.r2 { box-sizing: border-box; height: var(--r2-h); min-height: var(--r2-h); max-height: var(--r2-h); padding-top: var(--r2-pad); padding-bottom: var(--r2-pad); align-items: center; overflow: hidden; }
+.r2 .r2-body { flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; gap: 2px; min-height: var(--tap-min); padding-top: 0; padding-bottom: 0; text-align: left; }
+.r2 .r2-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--r2-name-fs); line-height: var(--r2-name-lh); height: calc(2 * var(--r2-name-lh)); font-weight: var(--fw-medium); color: var(--color-text); flex: none; }
+.r2 .r2-meta { display: flex; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; font-size: var(--r2-meta-fs); line-height: var(--r2-meta-lh); font-weight: var(--fw-regular); color: var(--color-text-faint); margin: 0; flex: none; height: var(--r2-meta-lh); }
+.r2 .r2-meta > * { flex: none; font-size: inherit; line-height: inherit; color: inherit; margin: 0; padding: 0; background: none; border: 0; min-width: 0; }
+.r2 .r2-meta > [hidden], .r2 .r2-meta > :empty { display: none; }
+.r2 .r2-meta > :not([hidden]):not(:empty) ~ :not([hidden]):not(:empty)::before { content: "·"; display: inline-block; padding: 0 5px; font-weight: var(--fw-regular); color: var(--color-text-faint); text-decoration: none; }
+/* "Qty 2" reads as one part: no dot between the label and the number (same specificity as the dot rule, later wins) */
+.r2 .r2-meta > .r2-lbl:not([hidden]) + .qty:not(:empty)::before { content: none; }
+.r2 .r2-meta > .r2-lbl { margin-right: 0.25em; }
+.r2 .r2-meta > .r2-lbl { margin-right: 3px; }
+.r2 .r2-meta .r2-fill { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
+.r2 .r2-meta .r2-aisle { font-weight: var(--fw-bold); color: var(--color-primary-text); opacity: 1; }
+.r2 .r2-meta .r2-price { display: inline-flex; align-items: baseline; gap: 4px; }
+.r2 .r2-meta .price { font-size: inherit; line-height: inherit; font-weight: var(--fw-semibold); color: var(--color-text-muted); }
+.r2 .r2-meta .price.price-sale { color: var(--color-primary-text); }
+.r2 .r2-meta .was { font-size: inherit; text-decoration: line-through; color: var(--color-text-faint); }
+.r2 .r2-meta .badge-sale { font-size: 11px; line-height: 14px; padding: 0 5px; }
+.r2 .r2-meta .src-tag { display: inline-flex; align-items: center; gap: 4px; }
+.r2 .r2-meta .nohint, .r2 .r2-meta .nohint.nomatch { font-size: inherit; line-height: inherit; }
+.r2 .r2-meta .badge { font-size: 11px; line-height: 14px; padding: 0 6px; }
+.r2 > .r2-low { align-self: flex-end; margin-bottom: calc((var(--tap-min) - var(--r2-meta-lh)) / -2); }
+.r2 > .r2-high { align-self: flex-start; margin-top: calc(-1 * var(--r2-pad)); }
+.r2.done .r2-name { color: var(--color-text-faint); text-decoration: line-through; text-decoration-color: var(--color-text-faint); }
+.r2.done .r2-meta .r2-aisle, .r2.done .r2-meta .price { color: var(--color-text-faint); }
+.r2.done .r2-meta, .r2.done .r2-meta * { text-decoration: none; }
+/* Shop rows: the button is the row body; the star sits on the details line */
+.cat-li.r2 { gap: var(--space-1); }
+.cat-li.r2 .cat-row.r2-body { border-bottom: 0; padding: 0; min-height: var(--tap-min); }
+/* Stores: the "Hours & info" link keeps a 44px hit area */
+.pick.r2 { padding-left: var(--space-4); padding-right: var(--space-4); }
+.pick.r2 .info-link { flex: none; position: relative; font-size: var(--r2-meta-fs); line-height: var(--r2-meta-lh); }
+.pick.r2 .info-link::before { content: ""; position: absolute; inset: -14px -6px; }
+/* Recipe ingredient rows */
+.ing.r2 { align-items: center; }
+.ing.r2 .mk { align-self: center; }
+.ing.r2 .r2-name .q { font-weight: var(--fw-bold); }
+.row.mini-add.r2 .r2-body { cursor: pointer; }
+.fav-row.r2 .add-one { min-width: var(--tap-min); justify-content: center; }

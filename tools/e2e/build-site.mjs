@@ -31,23 +31,24 @@ export const CODES = {
 };
 const CODES_OF = { 94427: [CODES.milk, CODES.milk2], 92685: [CODES.bananas], 55555: [CODES.brie], 31111: [CODES.oj], 70001: [CODES.pasta], 70002: [CODES.roses] };
 const CATEGORY = { 94427: 'Milk', 92685: 'Bananas', 55555: 'Brie', 31111: 'Orange Juice', 70001: 'Pasta', 70002: 'Roses' };
-const codesFor = (store, sku) => { const c = CODES_OF[sku]; if (store === 4) return { upc: c[0] }; if (store === 90 || c.length > 1) return { upc: c[0], upcs: c }; return { upc: c[0] }; };
+const codesFor = (store, sku) => { const c = CODES_OF[sku]; if (!c) return {}; if (store === 4) return { upc: c[0] }; if (store === 90 || c.length > 1) return { upc: c[0], upcs: c }; return { upc: c[0] }; };
 
-export async function buildSite({ site = process.env.E2E_SITE || join(tmpdir(), 'shopsmartr-e2e', 'site') } = {}) {
+// v0.4.5: `repo` builds another checkout (before/after screenshots), `extra` adds made-up catalog rows (long names).
+export async function buildSite({ site = process.env.E2E_SITE || join(tmpdir(), 'shopsmartr-e2e', 'site'), repo = REPO, extra = [] } = {}) {
 const SITE = resolve(site);
 if (!SITE.includes('shopsmartr-e2e') && !process.env.E2E_SITE) throw new Error('refusing to clean an unexpected folder');
 rmSync(SITE, { recursive: true, force: true });
 mkdirSync(SITE, { recursive: true });
-for (const f of ['index.html', 'style.css', 'tokens.css', 'manifest.webmanifest', 'favicon.ico', 'src', 'fonts', 'icons']) if (existsSync(join(REPO, f))) cpSync(join(REPO, f), join(SITE, f), { recursive: true });
+for (const f of ['index.html', 'style.css', 'tokens.css', 'manifest.webmanifest', 'favicon.ico', 'src', 'fonts', 'icons']) if (existsSync(join(repo, f))) cpSync(join(repo, f), join(SITE, f), { recursive: true });
 mkdirSync(join(SITE, 'data'), { recursive: true });
-for (const f of ['stores.json', 'zips.json']) cpSync(join(REPO, 'data', f), join(SITE, 'data', f));   // static directories only; the real encrypted feeds are never copied
+for (const f of ['stores.json', 'zips.json']) cpSync(join(repo, 'data', f), join(SITE, 'data', f));   // static directories only; the real encrypted feeds are never copied
 const PASS = `throwaway-${randomBytes(9).toString('hex')}`;
 const AIS = {
   90: { Produce: 500, 'Cheese Shop': 1300, 'Dairy 5': 4400, 'Dairy 6': 5000, 'Aisle 9': 8000 },
   4: { Floral: 500, 'Aisle A': 700, Produce: 2000, 'Dairy 2': 3200, 'Dairy 3': 3800, 'Aisle 9': 7000 },
   25: { Produce: 500, 'Cheese Shop': 700, 'Dairy 5': 4400, 'Dairy 6': 5000, 'Aisle 9': 9000 },
 };
-const base = [
+const base = [...extra,
   ['94427', 'Whole Milk', 2.99, { 90: 'Dairy 6', 4: 'Dairy 2', 25: 'Dairy 6' }, 'Dairy', 'gallon'],
   ['92685', 'Bananas', 0.19, { 90: 'Produce', 4: 'Produce', 25: 'Produce' }, 'Produce', 'lb'],
   ['55555', 'Brie wedge', 6.49, { 90: 'Cheese Shop', 25: 'Cheese Shop' }, 'Cheese', '8 oz'],   // not at #4

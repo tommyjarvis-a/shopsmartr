@@ -120,3 +120,42 @@ test('the link box reuses the existing "Reading the recipe…" state and status 
   assert.ok(!/h\('/.test(fn), 'readLink builds no elements');
   assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(read('src/linkfetch.js')));
 });
+
+// v0.4.5 rows: one shared two-line row (.r2) on every tab, one fixed height, AA aisle accent, 44px controls.
+test('v0.4.5 rows: every list template uses the shared .r2 row', () => {
+  const html = read('index.html');
+  for (const id of ['tpl-item', 'tpl-fav', 'tpl-cat-row', 'tpl-store']) {
+    const m = html.match(new RegExp(`<template id="${id}">([\\s\\S]*?)</template>`));
+    assert.ok(m, id);
+    assert.match(m[1], /class="[^"]*\br2\b/, `${id} row has .r2`);
+    assert.match(m[1], /r2-body/, `${id} has the row body`);
+    assert.match(m[1], /r2-name/, `${id} has the name line`);
+    assert.match(m[1], /r2-meta/, `${id} has the details line`);
+  }
+  const rx = read('src/rx.js');
+  assert.match(rx, /class: `ing r2 /, 'recipe ingredient rows use .r2');
+  assert.match(rx, /row mini-add r2/, 'add-to-list rows use .r2');
+  assert.match(read('src/ui.js'), /from '\.\/rows\.js'/, 'ui.js fills details through rows.js');
+});
+
+test('v0.4.5 rows: fixed height, 2-line name, small muted details, bold accent aisle', () => {
+  const css = read('style.css');
+  const v = (k) => css.match(new RegExp(`--${k}:\\s*([^;]+);`))?.[1].trim();
+  assert.equal(v('r2-h'), '72px');
+  assert.equal(v('r2-name-fs'), '15px');
+  assert.equal(v('r2-meta-fs'), '12px', 'about 0.75em of the 16px body text');
+  // 8 + 2 x 19 + 2 + 16 + 8 = 72: the fixed height fits a 2-line name plus the details line
+  assert.equal(2 * parseInt(v('r2-pad')) + 2 * parseInt(v('r2-name-lh')) + 2 + parseInt(v('r2-meta-lh')), 72);
+  assert.match(css, /\.r2 \{[^}]*height: var\(--r2-h\)/);
+  assert.match(css, /\.r2 \.r2-name \{[^}]*-webkit-line-clamp: 2[^}]*height: calc\(2 \* var\(--r2-name-lh\)\)/);
+  assert.match(css, /\.r2 \.r2-meta \{[^}]*color: var\(--color-text-faint\)/);
+  assert.match(css, /\.r2 \.r2-meta \.r2-aisle \{[^}]*font-weight: var\(--fw-bold\)[^}]*color: var\(--color-primary-text\)/);
+  assert.match(css, /\.r2-body \{[^}]*min-height: var\(--tap-min\)/);
+});
+
+test('v0.4.5 rows: rows.js helpers', async () => {
+  const R = await import('../src/rows.js');
+  assert.deepEqual(R.aislePart('Aisle 12'), { text: 'Aisle 12', cls: 'r2-aisle' });
+  assert.equal(R.aislePart(''), null);
+  assert.ok(!/innerHTML/.test(read('src/rows.js')));
+});

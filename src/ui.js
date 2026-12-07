@@ -1,5 +1,6 @@
 // DOM rendering only. Clones <template>s from index.html and fills them with textContent,
 // so a reskin changes markup/CSS and never the logic modules.
+import { setQty, prependMeta, aislePart } from './rows.js';
 import { formatQty, UNITS, linePrice, noPriceText, noMatchText, priceText, money, totals as listTotals } from './list.js';
 import { estimate, regularEach } from './catalog.js';
 
@@ -193,7 +194,7 @@ function renderItem(it, sectionKey, { onToggle, onEdit, onRemove, chainName = (c
   li.dataset.itemId = it.id;
   li.classList.toggle('done', it.checked);
   $('[data-name]', li).textContent = it.name;
-  $('[data-qty]', li).textContent = formatQty(it);
+  setQty(li, formatQty(it));
   $('[data-notes]', li).textContent = it.notes;
   // v0.2.1: tappable "in recipe" badge back to the recipe the line was added from.
   const rl = $('[data-recipe-link]', li);
@@ -404,7 +405,7 @@ export function catRow(it, onOpen, star = null) {
   btn.dataset.idx = it.idx;
   $('[data-name]', btn).textContent = it.name;
   const sale = it.onSale && it.regularPrice;
-  $('[data-meta]', btn).textContent = [it.size, sale || it.soldByWeight ? it.unitPriceText : '', it.aisle].filter(Boolean).join(' · ');
+  prependMeta($('[data-meta]', btn), [aislePart(it.aisle), it.size, sale || it.soldByWeight ? it.unitPriceText : '']);
   fillPrice(btn, it);
   const was = $('[data-was]', btn);
   if (sale) { was.hidden = false; was.textContent = priceText(regularEach(it), it.soldByWeight); }
@@ -499,7 +500,7 @@ function favRow(it, storesById, { onEdit, onAdd, onRemove }) {
   const store = storesById[it.storeId];
   if (store) li.dataset.chain = store.chain;
   $('[data-name]', li).textContent = it.name;
-  $('[data-qty]', li).textContent = formatQty(it);
+  setQty(li, formatQty(it));
   $('[data-meta]', li).textContent = favMeta(it, storesById);
   const edit = $('[data-fav-edit]', li);
   edit.setAttribute('aria-label', `Edit ${it.name}`);

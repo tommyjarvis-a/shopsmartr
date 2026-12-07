@@ -8,6 +8,7 @@ import * as L from './list.js';
 import { makeDecoder } from './pricefeed.js';
 import * as Imp from './importer.js';
 import * as LF from './linkfetch.js';
+import { metaParts } from './rows.js';
 import { isStandalone, LIVE_URL } from './brand.js';
 import { feedImage, importedImage } from './imghost.js';
 
@@ -828,10 +829,11 @@ export function initRecipes(ctx) {
       const price = o?.buy.total != null ? `≈ ${L.money(o.buy.total)}` : (priceCtx()?.cands ? 'No match' : '');
       right = price ? h('span', { class: 'r', text: price }) : null;
     }
-    return h('li', { class: `ing ${have ? 'have' : 'need'}` }, h('span', { class: 'mk', 'aria-hidden': 'true' }, have ? icon('i-check', 'icon icon-16') : null),
-      h('span', { class: 'b' }, l.amount ? h('span', { class: 'q', text: `${l.amount} ` }) : null, h('span', { class: 'nm', text: l.name }),
-        !have && (l.sub || o?.buy.buys) ? h('span', { class: 'sub', text: [l.sub, o?.buy.buys].filter(Boolean).join(' · ') }) : (have && l.sub ? h('span', { class: 'sub', text: l.sub }) : null)),
-      right);
+    // v0.4.5: the shared two-line row (rows.js): amount + name on top, the store or price and notes under it
+    const sub = !have ? [l.sub, o?.buy.buys] : [l.sub];
+    return h('li', { class: `ing r2 ${have ? 'have' : 'need'}` }, h('span', { class: 'mk', 'aria-hidden': 'true' }, have ? icon('i-check', 'icon icon-16') : null),
+      h('span', { class: 'b r2-body' }, h('span', { class: 'r2-name' }, l.amount ? h('span', { class: 'q', text: `${l.amount} ` }) : null, h('span', { class: 'nm', text: l.name })),
+        h('span', { class: 'r2-meta' }, !have && o?.it.aisle ? h('span', { class: 'r2-aisle', text: o.it.aisle }) : null, right, ...metaParts(sub.filter(Boolean).map((t) => ({ text: t, cls: 'sub' }))))));
   }
   function detail() {
     const r = rx.byId.get(rx.id);
@@ -1060,9 +1062,9 @@ export function initRecipes(ctx) {
         const cb = h('input', { type: 'checkbox', class: 'cbx', id, 'aria-label': `Add ${o ? o.it.name : l.name}` });
         cb.checked = on;
         cb.addEventListener('change', () => { if (cb.checked) rx.off.delete(k); else rx.off.add(k); renderKeep(null); side.querySelector(`#${CSS.escape(id)}`)?.focus(); });
-        return h('div', { class: `row mini-add${on ? '' : ' off'}` }, h('span', { class: 'cbx-wrap' }, cb),
-          h('label', { class: 'b', for: id }, h('span', { class: 'nm', text: o ? o.it.name : l.name }), h('span', { class: 'sub', text: `For ${lineLabel(l)}${o ? '' : (pc?.cands ? ' · no match, added as text' : '')}` })),
-          h('span', { class: 'v', text: o?.buy.total != null ? L.money(o.buy.total) : '' }));
+        return h('div', { class: `row mini-add r2${on ? '' : ' off'}` }, h('span', { class: 'cbx-wrap' }, cb),
+          h('label', { class: 'b r2-body', for: id }, h('span', { class: 'r2-name nm', text: o ? o.it.name : l.name }),
+            h('span', { class: 'r2-meta' }, ...metaParts([o ? o.it.aisle && { text: o.it.aisle, cls: 'r2-aisle' } : null, o?.buy.total != null ? { text: L.money(o.buy.total), cls: 'price' } : null, { text: `For ${lineLabel(l)}${o ? '' : (pc?.cands ? ' · no match, added as text' : '')}`, cls: 'sub r2-fill' }]))));
       });
       const n = ps.length;
       kids.push(h('section', { class: 'add-panel', 'aria-labelledby': 'rx-side-h' },
