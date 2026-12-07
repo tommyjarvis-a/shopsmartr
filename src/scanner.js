@@ -1,7 +1,7 @@
 // v0.4.0/v0.4.2: camera + barcode decoding for the Scan button. The native BarcodeDetector is used where it really works
 // (Chrome on Android); everywhere else (iPhone Safari, desktop) the vendored ZXing UPC/EAN readers decode frames
 // drawn from the <video> onto a canvas. Plain JS on the main thread: no workers, no wasm, nothing fetched.
-import { scanRoi } from './scan.js';
+import { scanRoi, qrRoi } from './scan.js';
 
 export const SCAN_FORMATS = ['ean_13', 'upc_a', 'upc_e', 'ean_8'];
 
@@ -38,6 +38,27 @@ async function zxingReader() {
   }
   return zx;
 }
+
+// v0.5.0: QR codes (the Share list pairing code), read with the vendored ZXing QR reader on every path (a native
+// BarcodeDetector call is kept for the retail box only). Tried on every third frame where no retail code was read.
+let qz = null;
+export async function qrReader() {
+  if (!qz) {
+    const Z = await import('./vendor/zxing-qr.js');
+    const hints = new Map([[Z.DecodeHintType.TRY_HARDER, true]]);
+    const reader = new Z.QRCodeReader();
+    qz = {
+      decode(gray, width, height) {
+        for (const Bin of [Z.HybridBinarizer, Z.GlobalHistogramBinarizer]) {
+          try { return { text: reader.decode(new Z.BinaryBitmap(new Bin(new Z.RGBLuminanceSource(gray, width, height))), hints).getText(), format: 'qr_code' }; } catch { /* none in this frame */ }
+        }
+        return null;
+      },
+    };
+  }
+  return qz;
+}
+export const QR_EVERY = 3;
 
 /** RGBA pixels -> 8-bit luminance (what ZXing reads). */
 export function toGray(rgba, n) {
@@ -93,7 +114,7 @@ export function cameraError(err) {
  * wide). `view` is the element the video is shown in (for the object-fit: cover mapping).
  * Returns { stop(), native, torch: boolean, setTorch(on) }. Throws (camera errors) before anything is shown.
  */
-export async function startScanner(video, { onFrame, detector, pace = 110, view = null } = {}) {
+export async function startScanner(video, { onFrame, detector, pace = 110, view = null, qr = true } = {}) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
   video.srcObject = stream;
   video.setAttribute('playsinline', ''); video.muted = true;
@@ -102,9 +123,21 @@ export async function startScanner(video, { onFrame, detector, pace = 110, view 
   const caps = track?.getCapabilities?.() ?? {};
   const native = detector === undefined ? await nativeDetector() : detector;
   const zxr = native ? null : await zxingReader();
+  const qrr = qr ? await qrReader().catch(() => null) : null;
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  let stopped = false; let timer = 0; let unwatch = null;
+  const qcanvas = qrr ? document.createElement('canvas') : null;
+  const qctx = qcanvas?.getContext('2d', { willReadFrequently: true });
+  let stopped = false; let timer = 0; let unwatch = null; let frames = 0;
+  function readQr() {
+    const vw = video.videoWidth; const vh = video.videoHeight;
+    const r = view?.getBoundingClientRect?.();
+    const roi = qrRoi(vw, vh, r?.width ?? 0, r?.height ?? 0);
+    qcanvas.width = roi.dw; qcanvas.height = roi.dh;
+    qctx.drawImage(video, roi.sx, roi.sy, roi.sw, roi.sh, 0, 0, roi.dw, roi.dh);
+    const img = qctx.getImageData(0, 0, roi.dw, roi.dh);
+    return qrr.decode(toGray(img.data, roi.dw * roi.dh), roi.dw, roi.dh);
+  }
   async function readFrame() {
     const vw = video.videoWidth; const vh = video.videoHeight;
     const r = view?.getBoundingClientRect?.();
@@ -123,6 +156,8 @@ export async function startScanner(video, { onFrame, detector, pace = 110, view 
     if (stopped) return;
     let read = null;
     try { if (video.readyState >= 2 && video.videoWidth) read = await readFrame(); } catch { read = null; /* a bad frame; keep going */ }
+    frames += 1;
+    if (!read && qrr && !stopped && frames % QR_EVERY === 0) { try { if (video.readyState >= 2 && video.videoWidth) read = readQr(); } catch { read = null; } }
     if (stopped) return;
     try { onFrame?.(read); } catch { /* the session's problem, not the camera's */ }
     if (!stopped) timer = setTimeout(tick, pace);

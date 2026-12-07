@@ -21,7 +21,7 @@ const NOW = new Date('2026-12-06T12:00:00Z');
 const PAGE_URL = 'https://www.example-kitchen.com/simple-air-fryer-chicken/';
 
 test('version 0.4.4-alpha+ in version.js, package.json and the CHANGELOG', () => {
-  assert.match(VERSION, /^0\.4\.\d+-alpha(\.\d+)?$/);
+  assert.match(VERSION, /^0\.[45]\.\d+-alpha(\.\d+)?$/);
   assert.equal(JSON.parse(read('package.json')).version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.4\.4-alpha\]/);
 });

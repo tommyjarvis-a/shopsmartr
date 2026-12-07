@@ -8,3 +8,5 @@ data/prices.enc
 data/prices-*.enc
 *.passphrase
 .env
+# Local wrangler dev state (never commit; wrangler credentials live outside the repo).
+.wrangler/

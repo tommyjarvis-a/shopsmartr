@@ -384,6 +384,7 @@
     <button type="button" class="mi" role="menuitem" data-action="uncheck" data-list-only data-list-action><svg class="icon icon-20" aria-hidden="true"><use href="#i-check"/></svg>Uncheck all</button>
     <button type="button" class="mi danger" role="menuitem" data-action="clear" data-list-only data-list-action><svg class="icon icon-20" aria-hidden="true"><use href="#i-trash"/></svg>Clear checked items</button>
     <div class="sep" role="separator" data-list-only></div>
+    <button type="button" class="mi" role="menuitem" data-action="sharelist" aria-haspopup="dialog"><svg class="icon icon-20" aria-hidden="true"><use href="#i-users"/></svg>Share list<span class="sub" id="share-sub"></span><svg class="icon chev" aria-hidden="true"><use href="#i-chev-r"/></svg></button>
     <button type="button" class="mi" role="menuitem" data-action="backup" aria-haspopup="dialog"><svg class="icon icon-20" aria-hidden="true"><use href="#i-download"/></svg>Backup &amp; restore<svg class="icon chev" aria-hidden="true"><use href="#i-chev-r"/></svg></button>
     <button type="button" class="mi" role="menuitem" data-action="ads" aria-haspopup="dialog"><svg class="icon icon-20" aria-hidden="true"><use href="#i-tag"/></svg>Weekly ads<svg class="icon chev" aria-hidden="true"><use href="#i-chev-r"/></svg></button>
     <button type="button" class="mi" role="menuitem" data-action="settings" aria-haspopup="dialog"><svg class="icon icon-20" aria-hidden="true"><use href="#i-edit"/></svg>Settings<svg class="icon chev" aria-hidden="true"><use href="#i-chev-r"/></svg></button>
@@ -678,6 +679,45 @@
   </dialog>
 
   <!-- v0.2.4: About -->
+  <!-- v0.5.0: Share list (pairing QR code, sync state, New QR code, Stop syncing). Opened only from the menu. -->
+  <dialog class="sheet sheet-dialog share-sheet" id="share-sheet" aria-labelledby="share-title" aria-describedby="share-state-text">
+    <div class="grab" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h2 id="share-title">Share list</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="share-state" id="share-state" data-state="off" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="share-state-text"></span></p>
+    <p class="share-lead" id="share-lead">On the other phone, open Happy Wife Helper, tap <b>Scan</b> and point it at this code. Your list and My Recipes then stay in sync on both phones.</p>
+    <div class="share-qr" id="share-qr-box"><canvas id="share-qr" role="img" aria-label="Share list QR code"></canvas></div>
+    <button type="button" class="btn btn-secondary btn-sm share-show" id="share-show" aria-controls="share-qr-box" aria-expanded="false" hidden><svg class="icon icon-18" aria-hidden="true"><use href="#i-plus"/></svg>Show QR code to add a phone</button>
+    <p class="faint share-note" id="share-note">End-to-end encrypted: the key is only in this code and on your phones, never on a server. Photos you take stay on each phone. Anyone who scans this code can see and change your list, so only show it to your own phones.</p>
+    <div class="dlg-actions share-actions" id="share-actions">
+      <button type="button" class="btn btn-secondary" id="share-rekey">New QR code</button>
+      <button type="button" class="btn btn-danger" id="share-stop">Stop syncing</button>
+    </div>
+  </dialog>
+
+  <dialog class="sheet sheet-dialog" id="pair-unlock-sheet" aria-labelledby="pair-unlock-title" aria-describedby="pair-unlock-lead">
+    <form id="pair-unlock-form" novalidate>
+      <div class="grab" aria-hidden="true"></div>
+      <div class="sheet-head">
+        <h2 id="pair-unlock-title">Unlock prices to continue</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+      <p id="pair-unlock-lead">To sync with the other phone, unlock your household prices first.</p>
+      <input type="text" name="username" value="ShopSmartR household" autocomplete="username" hidden>
+      <div class="field">
+        <label class="label" for="pair-unlock-pass">Household passphrase</label>
+        <input class="input" id="pair-unlock-pass" name="passphrase" type="password" autocomplete="current-password" required>
+      </div>
+      <p class="status" id="pair-unlock-status" role="status" aria-live="polite"></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn btn-secondary" data-value="cancel" id="pair-unlock-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="pair-unlock-btn">Unlock</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog class="sheet sheet-dialog about-sheet" id="about-sheet" aria-labelledby="about-title">
     <div class="grab" aria-hidden="true"></div>
     <div class="sheet-head">

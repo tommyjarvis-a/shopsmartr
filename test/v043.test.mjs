@@ -11,7 +11,7 @@ const json = (f) => JSON.parse(read(f));
 const P = (name, category, department = 'Grocery', sku = name) => ({ name, category, department, sku });
 
 test('version 0.4.3-alpha in version.js, package.json and the CHANGELOG (alpha)', () => {
-  assert.match(VERSION, /^0\.4\.\d+-alpha$/);   // exact version is checked in v044.test.mjs onwards
+  assert.match(VERSION, /^0\.[45]\.\d+-alpha$/);   // exact version is checked in v044.test.mjs onwards
   assert.equal(json('package.json').version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.4\.3-alpha\] - \d{4}-\d{2}-\d{2} \(alpha\)/);
 });

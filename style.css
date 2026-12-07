@@ -245,7 +245,7 @@ label.chip:has(input:focus-visible) { outline: 3px solid var(--color-focus); out
 .danger { color: var(--color-danger); }
 
 /* Sheet (mobile bottom sheet; centred dialog on wider screens) */
-.sheet { border: 0; background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-3); width: 100%; max-width: 100%; margin: auto 0 0; border-radius: var(--radius-xl) var(--radius-xl) 0 0; padding: var(--space-2) var(--space-5) calc(var(--space-6) + env(safe-area-inset-bottom)); max-height: 92vh; max-height: 92dvh; }
+.sheet { border: 0; background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-3); width: 100%; max-width: 100%; margin: auto 0 0; border-radius: var(--radius-xl) var(--radius-xl) 0 0; padding: var(--space-2) var(--space-5) calc(var(--space-6) + env(safe-area-inset-bottom)); max-height: 92vh; max-height: 92dvh; opacity: 1; }
 .sheet::backdrop { background: var(--color-scrim); }
 .sheet form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 .sheet .field { min-width: 0; }
@@ -253,8 +253,10 @@ label.chip:has(input:focus-visible) { outline: 3px solid var(--color-focus); out
 .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--color-border-strong); margin: 4px auto 0; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-right: -10px; }
 @media (prefers-reduced-motion: no-preference) {
+  /* Slide only: do not fade the sheet. Fading opacity made the list, FABs and tab bar show
+     through during the 200ms open (and in any screenshot taken before the animation ended). */
   .sheet[open] { animation: sheet-in .2s ease-out; }
-  @keyframes sheet-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes sheet-in { from { transform: translateY(24px); } to { transform: none; } }
 }
 
 /* Toast */
@@ -1602,3 +1604,27 @@ body, .app { min-height: 100vh; min-height: 100dvh; }
 @media (min-width: 768px) { .rx-photobar { padding-left: 0; padding-right: 0; } }
 .bk-size { margin: var(--space-2) 0 0; font-size: var(--fs-small, 0.875rem); }
 .bk-size:empty { display: none; }
+
+/* v0.5.0: Share list sheet (pairing QR code + sync state). Existing tokens only; the code itself is always black on
+   white (cameras need dark-on-light), framed so it sits calmly in dark mode too. */
+.share-sheet { display: none; }
+.share-sheet[open] { display: grid; gap: var(--space-4); align-content: start; overflow-y: auto; }
+@media (min-width: 768px) { .sheet.share-sheet { max-width: 440px; margin: auto; border-radius: var(--radius-xl); } }
+.share-state { display: flex; align-items: flex-start; gap: var(--space-2); font-weight: var(--fw-semibold); color: var(--color-text); margin: 0; }
+.share-state .dot { flex: none; width: 10px; height: 10px; margin-top: 7px; border-radius: 50%; background: var(--color-text-faint); }
+.share-state[data-state="ok"] .dot { background: #22c55e; }   /* the scanner's "found" green */
+.share-state[data-state="syncing"] .dot, .share-state[data-state="waiting"] .dot { background: var(--color-sun, var(--color-primary)); }
+.share-state[data-state="closed"] .dot, .share-state[data-state="full"] .dot, .share-state[data-state="error"] .dot, .share-state[data-state="bad_token"] .dot { background: var(--color-danger); }
+.share-state[data-state="closed"], .share-state[data-state="full"], .share-state[data-state="bad_token"] { color: var(--color-danger); font-weight: var(--fw-regular); }
+.share-lead { margin: 0; color: var(--color-text-muted); }
+.share-qr { justify-self: center; padding: 12px; background: #ffffff; border-radius: var(--radius-lg); border: 1.5px solid var(--color-border-strong); line-height: 0; }
+.share-qr[hidden] { display: none; }
+.share-qr canvas { display: block; image-rendering: pixelated; }
+.share-show { justify-self: center; }
+.share-note { margin: 0; }
+.share-actions .btn { min-height: var(--tap-min); }
+
+/* v0.5.0 M13: passphrase prompt before pairing (a #pair link or Share list on a locked phone). */
+#pair-unlock-sheet[open] { display: grid; }
+#pair-unlock-sheet form { display: grid; gap: var(--space-4); }
+#pair-unlock-lead { margin: 0; color: var(--color-text-muted); }

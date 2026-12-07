@@ -1,5 +1,7 @@
-// Happy Wife Helper link reader (v0.4.5-alpha). GET /fetch?url=<https recipe page> -> the page's HTML as text, for
-// the app's link box. The app then reads it with the same importer as pasted text (JSON-LD first, sanitised).
+// Happy Wife Helper link reader and sync relay (v0.5.0-alpha). GET /fetch?url=<https recipe page> -> the page's HTML
+// as text, for the app's link box. /sync/<listId> (0.5.0, Phase B) relays end-to-end encrypted list records to a
+// Durable Object (src/sync.js); it only ever holds ciphertext and a hash of the write token.
+// The link box: the app then reads it with the same importer as pasted text (JSON-LD first, sanitised).
 //
 // Locks (work order 0.4.5, Phase A):
 // - CORS: only the app's GitHub Pages origin (ALLOWED_ORIGIN); any other Origin, or none, gets 403 and no CORS headers.
@@ -12,9 +14,12 @@
 // - Per-IP rate limit (Workers Rate Limiting binding; a per-isolate fallback when the binding is missing).
 // - Sends no cookies or client headers on, sets no cookies, returns text/plain with nosniff and no-store.
 // - Logs nothing (no console calls; Workers observability is off in wrangler.toml).
-// Phase B (0.5.0 sync) can add /sync/* routes and a Durable Object to this same Worker and origin.
+// v0.5.0-alpha: /sync/<listId> (list + recipe sync relay, src/sync.js) lives on this same Worker and origin, with the
+// same Origin lock, its own per-IP rate limit and a body cap; the Durable Object stores ciphertext only.
 import { publicHttpsUrl } from '../../src/imghost.js';
 import { isPublicIp } from './ip.js';
+import { SyncList, LIST_ID_RE, SYNC_DEFAULTS } from './sync.js';
+export { SyncList };
 
 export const DEFAULTS = Object.freeze({
   ALLOWED_ORIGIN: 'https://tommyjarvis-a.github.io',
@@ -23,6 +28,7 @@ export const DEFAULTS = Object.freeze({
   TIMEOUT_MS: 8000,
   MAX_REDIRECTS: 3,
   RATE_LIMIT: 20,          // fallback limiter: requests per IP per minute per isolate
+  SYNC_RATE_LIMIT: 120,    // fallback limiter for /sync/*: two phones polling every ~5 s behind one home IP fit easily
 });
 const UA = 'RecipeLinkFetch/0.4.5 (recipe import; one page per request)';
 
@@ -129,6 +135,31 @@ export function resetFallbackLimiter() { hits.clear(); }
 
 const BASE_HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; sandbox" };
 function cors(origin) { return { 'access-control-allow-origin': origin, vary: 'Origin', 'access-control-expose-headers': 'X-Final-Url' }; }
+async function limited(env, binding, key, fallbackKey, limit) {
+  if (env[binding]?.limit) { try { return !(await env[binding].limit({ key })).success; } catch { /* fall back below */ } }
+  return !fallbackLimit(fallbackKey, limit);
+}
+
+/** /sync/<listId>: Origin already checked. Rate limit, size cap, then the list's Durable Object does the rest. */
+async function handleSync(request, env, c, reqUrl) {
+  const m = /^\/sync\/([^/]+)$/.exec(reqUrl.pathname);
+  if (!m || !LIST_ID_RE.test(m[1])) return json(404, { error: 'not_found' }, c);
+  if (!['GET', 'POST', 'DELETE'].includes(request.method)) return json(405, { error: 'method_not_allowed' }, { ...c, allow: 'GET, POST, DELETE, OPTIONS' });
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  if (await limited(env, 'SYNC_RATE_LIMITER', `sync:${ip}`, `sync:${ip}`, num(env, 'SYNC_RATE_LIMIT'))) return json(429, { error: 'rate_limited' }, { ...c, 'retry-after': '60' });
+  const len = Number(request.headers.get('content-length'));
+  if (Number.isFinite(len) && len > Number(env.MAX_BODY || SYNC_DEFAULTS.MAX_BODY)) return json(413, { error: 'too_large' }, c);
+  if (!env.SYNC_LISTS) return json(503, { error: 'sync_unavailable' }, c);
+  const stub = env.SYNC_LISTS.get(env.SYNC_LISTS.idFromName(m[1]));
+  const fwd = new Request(`https://sync.internal/sync/${m[1]}${reqUrl.search}`, {
+    method: request.method,
+    headers: { authorization: request.headers.get('authorization') ?? '', 'x-sync-device': request.headers.get('x-sync-device') ?? '', ...(request.method === 'POST' ? { 'content-type': 'application/json', ...(Number.isFinite(len) ? { 'content-length': String(len) } : {}) } : {}) },
+    body: request.method === 'POST' ? request.body : undefined,
+  });
+  let res;
+  try { res = await stub.fetch(fwd); } catch { return json(503, { error: 'sync_unavailable' }, c); }
+  return new Response(res.body, { status: res.status, headers: { ...BASE_HEADERS, 'content-type': 'application/json; charset=utf-8', ...c } });
+}
 const json = (status, body, extra = {}) => new Response(JSON.stringify(body), { status, headers: { ...BASE_HEADERS, 'content-type': 'application/json; charset=utf-8', ...extra } });
 
 export async function handle(request, env = {}, { fetchFn = fetch } = {}) {
@@ -137,15 +168,17 @@ export async function handle(request, env = {}, { fetchFn = fetch } = {}) {
   const origin = request.headers.get('origin');
   if (!origin || !allowed.includes(origin)) return json(403, { error: 'origin_not_allowed' }, { vary: 'Origin' });
   const c = cors(origin);
-  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...BASE_HEADERS, ...c, 'access-control-allow-methods': 'GET', 'access-control-max-age': '600' } });
+  const isSync = reqUrl.pathname.startsWith('/sync/');
+  if (request.method === 'OPTIONS') {
+    const pre = isSync ? { 'access-control-allow-methods': 'GET, POST, DELETE', 'access-control-allow-headers': 'authorization, content-type, x-sync-device' } : { 'access-control-allow-methods': 'GET' };
+    return new Response(null, { status: 204, headers: { ...BASE_HEADERS, ...c, ...pre, 'access-control-max-age': '600' } });
+  }
+  if (isSync) return handleSync(request, env, c, reqUrl);
   if (reqUrl.pathname !== '/fetch') return json(404, { error: 'not_found' }, c);
   if (request.method !== 'GET') return json(405, { error: 'method_not_allowed' }, { ...c, allow: 'GET, OPTIONS' });
 
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-  let ok = true;
-  if (env.LINK_RATE_LIMITER?.limit) { try { ok = (await env.LINK_RATE_LIMITER.limit({ key: `fetch:${ip}` })).success; } catch { ok = fallbackLimit(ip, num(env, 'RATE_LIMIT')); } }
-  else ok = fallbackLimit(ip, num(env, 'RATE_LIMIT'));
-  if (!ok) return json(429, { error: 'rate_limited' }, { ...c, 'retry-after': '60' });
+  if (await limited(env, 'LINK_RATE_LIMITER', `fetch:${ip}`, ip, num(env, 'RATE_LIMIT'))) return json(429, { error: 'rate_limited' }, { ...c, 'retry-after': '60' });
 
   const ctl = new AbortController();
   let timer;

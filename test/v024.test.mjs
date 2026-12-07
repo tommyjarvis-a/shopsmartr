@@ -36,7 +36,7 @@ test('rename: user-facing name is Happy Wife Helper; repo, keys, feeds and forma
   assert.match(read('src/recipes.js') + read('src/rx.js'), /shopsmartr\.recipes|recipes\.enc/, 'recipe feed names unchanged');
   assert.equal(JSON.parse(read('package.json')).name, 'shopsmartr', 'package/repo name unchanged');
   assert.equal(JSON.parse(read('package.json')).version, VERSION);
-  assert.match(VERSION, /^0\.[2-4]\.\d+-alpha(\.\d+)?$/);   // v0.2.5: exact version is checked in v025.test.mjs
+  assert.match(VERSION, /^0\.[2-5]\.\d+-alpha(\.\d+)?$/);   // v0.2.5: exact version is checked in v025.test.mjs
 });
 
 test('manifest: Happy Wife Helper, short name, tomato theme, fixed id, Love Basket icons that exist', () => {
@@ -116,8 +116,8 @@ test('global menu: v2 layout; no Clear list, My stores or Save & export; Theme r
   const html = read('index.html');
   const m = html.slice(html.indexOf('id="export-menu"'), html.indexOf('<div class="menu sort-menu" id="sort-menu"'));
   const acts = [...m.matchAll(/data-action="(\w+)"/g)].map((x) => x[1]);
-  // v0.4.5: love note (when on), the list-only actions, Backup & restore, Weekly ads, Settings, About. Nothing else.
-  assert.deepEqual(acts, ['checkall', 'uncheck', 'clear', 'backup', 'ads', 'settings', 'about']);
+  // v0.5.0: love note (when on), the list-only actions, Share list, Backup & restore, Weekly ads, Settings, About. Nothing else.
+  assert.deepEqual(acts, ['checkall', 'uncheck', 'clear', 'sharelist', 'backup', 'ads', 'settings', 'about']);   // v0.5.0: Share list
   assert.ok(m.indexOf('class="love"') < m.indexOf('data-action'), 'love note on top');
   assert.ok(!/Clear list|My stores|Save &amp; export|Export|Restore…|Back up</.test(m));
   assert.ok(!/data-action="(save|load|csv|txt|copy|share|favcsv|export|theme|appicon|household)"/.test(m), 'the old Back up, Restore, Export and Settings rows are gone from the menu');
@@ -140,7 +140,7 @@ test('key registry: every shopsmartr:* key used in src/ is classified (fails on 
   for (const k of ['shopsmartr:v1', 'shopsmartr:favorites:v1', 'shopsmartr:shopStore:v1', 'shopsmartr:rxSwaps:v1']) assert.equal(K.classifyKey(k), 'backup', k);
   for (const k of ['shopsmartr:listSort:v1', 'shopsmartr:household:v1', 'shopsmartr:appIcon:v1', 'shopsmartr:rxStore:v1', 'shopsmartr:theme:v1', 'shopsmartr:mode:v1']) assert.equal(K.classifyKey(k), 'settings', k);
   for (const k of ['shopsmartr:v1.bak', 'shopsmartr:beforeLoad:v1.bak', 'shopsmartr:beforeClear:v1.bak', 'shopsmartr:mergedSaves:v1', 'shopsmartr:backupMeta:v1']) assert.equal(K.classifyKey(k), 'exclude', k);
-  assert.deepEqual(K.EXCLUDED_STORES.map((s) => s.indexedDB), ['shopsmartr-keys']);
+  assert.deepEqual(K.EXCLUDED_STORES.map((s) => s.indexedDB), ['shopsmartr-keys', 'shopsmartr-sync']);   // v0.5.0: sync state
   assert.match(read('src/prices.js'), /const DB = 'shopsmartr-keys'/, 'derived keys live in that IndexedDB only');
 });
 
