@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import { startFakeApp, routeRecipeFeed } from './fake-app.mjs';
 import { startRelay, routeSync } from './sync-relay.mjs';
+import { waitOpenSheets } from './sheet-ready.mjs';
 
 const require = createRequire(join(resolvePath(process.env.E2E_PLAYWRIGHT_DIR || process.cwd()), 'x.js'));
 const { chromium } = require('playwright');
@@ -42,7 +43,7 @@ async function phone(browser, seed, name) {
   await page.goto(`${URL_}#list`); await page.waitForSelector('#list-groups .row');
   return { ctx, page, errors, net, name };
 }
-const snap = async (ph, n) => { if (SHOTS) await ph.page.screenshot({ path: join(SHOTS, `${n}-${MODE}.png`) }); };
+const snap = async (ph, n) => { if (SHOTS) { await waitOpenSheets(ph.page); await ph.page.screenshot({ path: join(SHOTS, `${n}-${MODE}.png`) }); } };
 const names = (ph) => ph.page.evaluate(() => JSON.parse(localStorage.getItem('shopsmartr:v1')).items.map((i) => i.name).sort());
 const item = (ph, nm) => ph.page.evaluate((n) => JSON.parse(localStorage.getItem('shopsmartr:v1')).items.find((i) => i.name === n) ?? null, nm);
 const recipes = (ph) => ph.page.evaluate(() => (JSON.parse(localStorage.getItem('shopsmartr:userRecipes:v1') || '{"recipes":[]}').recipes || []).map((r) => r.title).sort());

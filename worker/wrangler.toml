@@ -4,7 +4,7 @@
 #
 # v0.5.0-alpha: /sync/<listId> (list + recipe sync relay) lives in this same Worker, so the app keeps ONE extra origin
 # in its CSP connect-src. The relay is a SQLite-backed Durable Object (SyncList, src/sync.js) that stores ciphertext only.
-# Try it on the separate staging Worker first: `npx wrangler deploy --env staging` (name recipe-link-fetch-staging).
+# No staging env: after the Tester gate, the next deploy is this Worker (production).
 name = "recipe-link-fetch"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
@@ -37,30 +37,4 @@ new_sqlite_classes = ["SyncList"]
 
 # Nothing logged beyond Cloudflare's defaults: Workers Logs stay off and the code never calls console.
 [observability]
-enabled = false
-
-# Staging copy for the 0.5.0 Tester gate. Bindings are not inherited by environments, so they are repeated here.
-[env.staging]
-name = "recipe-link-fetch-staging"
-workers_dev = true
-preview_urls = false
-
-[env.staging.vars]
-ALLOWED_ORIGIN = "https://tommyjarvis-a.github.io"
-
-[[env.staging.ratelimits]]
-name = "LINK_RATE_LIMITER"
-namespace_id = "4511"
-simple = { limit = 20, period = 60 }
-
-[[env.staging.ratelimits]]
-name = "SYNC_RATE_LIMITER"
-namespace_id = "4512"
-simple = { limit = 120, period = 60 }
-
-[[env.staging.durable_objects.bindings]]
-name = "SYNC_LISTS"
-class_name = "SyncList"
-
-[env.staging.observability]
 enabled = false

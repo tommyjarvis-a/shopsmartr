@@ -21,7 +21,6 @@ List sync between two phones (Phase B), end-to-end encrypted, with no accounts. 
   - Caps: 512 KB and 64 records per request, 96 KB per record, and 2,000 records and 8 MB per list. A full list shows a clear message and the changes stay queued.
   - Tombstones are purged after 30 days. A list unused for 90 days is erased.
   - `connect-src` is unchanged.
-- **Staging environment** in `worker/wrangler.toml` (`[env.staging]`, name `recipe-link-fetch-staging`). It is not deployed, and production is not changed by this release.
 - **Tests.**
   - `test/v050-sync.test.mjs` (16): merge, concurrent edits, tombstones, offline queue, re-key, crypto, no plaintext reaching the relay, recipe sync and dedupe convergence, caps, and tombstone purge.
   - `test/v050-sync-worker.test.mjs` (7): the real Worker in `wrangler dev --local` with an isolated config, checking wrong token, wrong origin, compare-and-set, size caps, re-key close, rate limit, and no plaintext in the Durable Object's files.
@@ -32,7 +31,11 @@ List sync between two phones (Phase B), end-to-end encrypted, with no accounts. 
 - **Scanner** also looks for a QR code in a center square every third frame when no barcode is read (vendored ZXing QR reader, `src/vendor/zxing-qr.js`).
 - Pairing uses the existing Scan button, which needs the household passphrase to be unlocked first.
 
+### Fixed
+- **Share list (and every other sheet) is fully opaque.** The open animation only slides the sheet up; it no longer fades `opacity` from 0, which let the list, Scan / Add item and the tab bar show through for 200 ms (and in a screenshot taken before the animation ended). The sheet surface is `var(--color-surface)` in every theme, light and dark, with the usual scrim behind it. The screenshot harness waits until the animation has finished (computed opacity 1, no running animation) before capturing a sheet.
+
 ### Notes
+- There is no staging Worker. After the Tester gate, the next deploy is production.
 - Approximate encrypted sizes:
   - list item: about 1.1 KB;
   - Favorites row: about 0.6 KB;
