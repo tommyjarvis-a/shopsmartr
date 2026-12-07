@@ -1488,7 +1488,8 @@ body, .app { min-height: 100vh; min-height: 100dvh; }
    .r2-body: the tappable name + details block. .r2-name: up to 2 lines, then an ellipsis.
    .r2-meta: one small muted details line; its visible parts are separated by "·" (hidden or empty parts skipped).
    .r2-aisle: the aisle, bold in the accent text colour (AA 4.5:1 checked in every theme, light and dark).
-   .r2-low / .r2-high: side controls that line up with the details line / the name line (all stay 44px). */
+   .r2-actions: the Favorite / Remove buttons revealed by swiping the row left (swipe.js), 84px wide, full row height.
+   .r2-fav: the small filled yellow star first on the details line of a favorite (display only). */
 :root { --r2-h: 72px; --r2-pad: 8px; --r2-name-fs: 15px; --r2-name-lh: 19px; --r2-meta-fs: 12px; --r2-meta-lh: 16px; }
 .r2 { box-sizing: border-box; height: var(--r2-h); min-height: var(--r2-h); max-height: var(--r2-h); padding-top: var(--r2-pad); padding-bottom: var(--r2-pad); align-items: center; overflow: hidden; }
 .r2 .r2-body { flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; gap: 2px; min-height: var(--tap-min); padding-top: 0; padding-bottom: 0; text-align: left; }
@@ -1511,8 +1512,6 @@ body, .app { min-height: 100vh; min-height: 100dvh; }
 .r2 .r2-meta .src-tag { display: inline-flex; align-items: center; gap: 4px; }
 .r2 .r2-meta .nohint, .r2 .r2-meta .nohint.nomatch { font-size: inherit; line-height: inherit; }
 .r2 .r2-meta .badge { font-size: 11px; line-height: 14px; padding: 0 6px; }
-.r2 > .r2-low { align-self: flex-end; margin-bottom: calc((var(--tap-min) - var(--r2-meta-lh)) / -2); }
-.r2 > .r2-high { align-self: flex-start; margin-top: calc(-1 * var(--r2-pad)); }
 .r2.done .r2-name { color: var(--color-text-faint); text-decoration: line-through; text-decoration-color: var(--color-text-faint); }
 .r2.done .r2-meta .r2-aisle, .r2.done .r2-meta .price { color: var(--color-text-faint); }
 .r2.done .r2-meta, .r2.done .r2-meta * { text-decoration: none; }
@@ -1529,3 +1528,26 @@ body, .app { min-height: 100vh; min-height: 100dvh; }
 .ing.r2 .r2-name .q { font-weight: var(--fw-bold); }
 .row.mini-add.r2 .r2-body { cursor: pointer; }
 .fav-row.r2 .add-one { min-width: var(--tap-min); justify-content: center; }
+
+/* ---- v0.4.5 swipe: Favorite / Remove revealed behind the row (src/swipe.js) ---- */
+:root { --r2-act-w: 84px; --r2-del: #B3261E; --r2-on-del: #FFFFFF; }
+.r2.sw { position: relative; touch-action: pan-y; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; overflow: hidden; overflow: clip; }
+.r2.sw > :not(.r2-actions) { transform: translateX(var(--r2-sx, 0px)); }
+.r2.sw.r2-snap > :not(.r2-actions), .r2.sw.r2-snap > .r2-actions { transition: transform .22s cubic-bezier(.2,.8,.2,1); }
+@media (prefers-reduced-motion: reduce) { .r2.sw.r2-snap > :not(.r2-actions), .r2.sw.r2-snap > .r2-actions { transition: none; } }
+.r2-actions { position: absolute; top: 0; right: 0; bottom: 0; width: var(--r2-aw, 168px); display: flex; transform: translateX(calc(var(--r2-aw, 168px) + var(--r2-sx, 0px))); }
+.r2 .r2-actions .r2-act { flex: 0 0 var(--r2-act-w); width: var(--r2-act-w); height: 100%; margin: 0; padding: 0 4px; border: 0; border-radius: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font: inherit; font-size: 12px; line-height: 14px; font-weight: var(--fw-semibold); cursor: pointer; }
+.r2 .r2-actions .r2-act:last-child { flex-grow: 1; }
+.r2 .r2-actions .r2-act:focus-visible { outline: 3px solid var(--color-focus); outline-offset: -4px; }
+.r2 .r2-actions .r2-act-fav, .r2 .r2-actions .r2-act-fav[aria-pressed="true"] { background: var(--color-sun); color: var(--color-on-sun); }
+.r2 .r2-actions .r2-act-rm { background: var(--r2-del); color: var(--r2-on-del); }
+.r2 .r2-actions .r2-act-fav:hover, .r2 .r2-actions .r2-act-rm:hover { filter: brightness(.96); }
+.r2-act-lbl { display: block; }
+/* the favorite mark: yellow fill, dark-gold edge (the edge carries the 3:1 non-text contrast on light backgrounds) */
+.r2 .r2-meta > .r2-fav { display: inline-flex; align-items: center; align-self: center; margin-right: 4px; }
+.r2 .r2-meta > .r2-fav[hidden] { display: none; }
+.r2 .r2-fav svg { width: 14px; height: 14px; fill: var(--color-sun); stroke: var(--color-orange-text); }
+.r2 .r2-meta > .r2-fav:not([hidden]):not(:empty) + :not([hidden]):not(:empty)::before { content: none; }
+/* side links that line up with the details line (Stores "Hours & info", the list's "in recipe" badge) */
+.r2 > .info-link, .r2 > .in-rx { align-self: flex-end; margin-bottom: calc((var(--tap-min) - var(--r2-meta-lh)) / -2); }
+.r2 > .in-rx { margin-bottom: -4px; }

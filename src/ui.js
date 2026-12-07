@@ -1,6 +1,7 @@
 // DOM rendering only. Clones <template>s from index.html and fills them with textContent,
 // so a reskin changes markup/CSS and never the logic modules.
 import { setQty, prependMeta, aislePart } from './rows.js';
+import { attachSwipe } from './swipe.js';
 import { formatQty, UNITS, linePrice, noPriceText, noMatchText, priceText, money, totals as listTotals } from './list.js';
 import { estimate, regularEach } from './catalog.js';
 
@@ -261,6 +262,7 @@ function renderItem(it, sectionKey, { onToggle, onEdit, onRemove, chainName = (c
   const rm = $('[data-remove]', li);
   rm.setAttribute('aria-label', `Remove ${it.name}`);
   rm.addEventListener('click', () => onRemove(it.id));
+  attachSwipe(li);
   return li;
 }
 
@@ -382,6 +384,20 @@ export function setStar(btn, on) {
   btn.setAttribute('aria-label', on ? `Remove ${name} from Favorites` : `Add ${name} to Favorites`);
   btn.title = on ? 'In Favorites' : 'Add to Favorites';
   btn.querySelector('use').setAttribute('href', on ? '#i-star-fill' : '#i-star');
+  markFavorite(btn.closest('li'), on);
+}
+/** v0.4.5: a favorite shows a small filled yellow star first on its details line (display only; hidden when not a favorite). */
+function markFavorite(li, on) {
+  const mark = li?.querySelector('[data-fav-mark]');
+  if (!mark) return;
+  mark.hidden = !on;
+  if (on) mark.parentElement.prepend(mark);
+  // the row button's own label replaces its content for screen readers, so the state goes in that label too
+  const body = li.querySelector('[data-edit], .cat-row');
+  if (body) {
+    body.dataset.baseLabel ||= body.getAttribute('aria-label') || '';
+    if (body.dataset.baseLabel) body.setAttribute('aria-label', `${body.dataset.baseLabel}${on ? ', favorite' : ''}`);
+  }
 }
 /** Wires a star: key = favorite identity, on = current state, onStar(btn) handles the tap. */
 function initStar(btn, { key, name, on, onStar }) {
@@ -414,6 +430,7 @@ export function catRow(it, onOpen, star = null) {
   btn.addEventListener('click', () => onOpen(it.idx, btn));
   const sb = $('[data-fav-star]', li);
   if (star) initStar(sb, { name: it.name, ...star }); else sb.remove();
+  attachSwipe(li, { canFull: false });   // Shop results only reveal Favorite: there is nothing to remove from a catalog
   return li;
 }
 
@@ -513,6 +530,7 @@ function favRow(it, storesById, { onEdit, onAdd, onRemove }) {
   const rm = $('[data-fav-remove]', li);
   rm.setAttribute('aria-label', `Remove ${it.name} from Favorites`);
   rm.addEventListener('click', () => onRemove(it.id));
+  attachSwipe(li);
   return li;
 }
 
