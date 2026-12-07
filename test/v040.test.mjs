@@ -42,7 +42,7 @@ const docOf = (variant) => ({ schema: 'shopsmartr.prices/2', asOf: '2026-12-03T0
 const cat = C.normalizeDoc(docOf(2));
 
 test('version 0.4.x-alpha in version.js, package.json and a 0.4.0-alpha CHANGELOG section (or later)', () => {
-  assert.match(VERSION, /^0\.4\.\d+-alpha(\.\d+)?$/);
+  assert.match(VERSION, /^0\.[45]\.\d+-alpha(\.\d+)?$/);
   assert.equal(json('package.json').version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.4\.0-alpha\]/);   // exact version is checked in v041.test.mjs
 });

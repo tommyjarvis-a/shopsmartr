@@ -2,6 +2,45 @@
 
 All notable changes to Happy Wife Helper (formerly ShopSmartR; the repo keeps the shopsmartr name). This project is in **alpha**; data and UI may change.
 
+## [0.5.0-alpha] - 2026-12-07 (alpha)
+
+List sync between two phones (Phase B), end-to-end encrypted, with no accounts. This is an alpha release. The saved list (`shopsmartr:v1`), recipes and Favorites keep their formats; sync state lives in its own IndexedDB database (`shopsmartr-sync`), which backups never carry.
+
+### Added
+- **⋮ → Share list.** Shows a QR code. On the other phone, tap Scan and point it at the code, then confirm "Sync with the other phone?". Both phones then show "Synced with your other phone". The sheet has **New QR code** (re-key) and **Stop syncing**, and the menu row shows On / Stopped.
+- **What the code holds.** The code is a link to the app with everything secret after the `#`, which browsers never send to a server: `#pair=1.<list id>.<key>.<write token>`. The list id is random 128-bit, the key random 256-bit, and the write token a separate random 256-bit value. The scanner recognizes a pairing code and never treats it as a barcode. A `#pair` link opened in the app is also accepted, then removed from the address bar.
+- **What syncs.** The list (add, edit, check, delete), Favorites, and all of My Recipes: saved, imported and typed recipes, including edits and deletions. Each item or recipe is its own encrypted record. An imported recipe's web image address syncs. **Photos never sync**: your own photo stays on the phone that took it, and the other phone shows the imported image, then the placeholder.
+- **Encryption.** AES-GCM-256 with a fresh random 96-bit IV on every write. The record key and list id are bound in as associated data, so a record cannot be moved to another slot or list. Keys are derived on the device with HKDF and are non-extractable. Record names on the server are opaque HMACs. The key never leaves the phones, is never logged, is separate from the household price passphrase, and is excluded from Backup & restore.
+- **Merging.** Per item and per field, last write wins, using a hybrid logical clock plus a device id. Deletions are tombstones. Edits made offline wait in an IndexedDB queue that survives a reload. The app syncs on open, when it comes back into view, and every 5 s while open. There is no background push.
+- **Recipes stay deduped after a merge.** The L76 rules (id first, then the normalized page address) apply to synced data too. Two phones that import the same page converge to one card on both: the richer copy is kept, a tie goes to the lower id, stars are re-pointed, and a local photo moves to the card that is kept.
+- **Re-key.** "New QR code" makes a new list id, key and token and moves everything to the new list. The relay closes the old list, so the old pairing stops with "Syncing stopped: the other phone made a new QR code…".
+- **The relay (`/sync/<list id>` on the existing Worker, backed by a SQLite Durable Object).**
+  - Stores only ciphertext, the record's opaque name and revision, and a SHA-256 hash of the write token.
+  - Writes are compare-and-set per record, so concurrent edits merge on the phones.
+  - Same CORS lock to `https://tommyjarvis-a.github.io`, and a per-IP rate limit (120 a minute).
+  - Caps: 512 KB and 64 records per request, 96 KB per record, and 2,000 records and 8 MB per list. A full list shows a clear message and the changes stay queued.
+  - Tombstones are purged after 30 days. A list unused for 90 days is erased.
+  - `connect-src` is unchanged.
+- **Staging environment** in `worker/wrangler.toml` (`[env.staging]`, name `recipe-link-fetch-staging`). It is not deployed, and production is not changed by this release.
+- **Tests.**
+  - `test/v050-sync.test.mjs` (16): merge, concurrent edits, tombstones, offline queue, re-key, crypto, no plaintext reaching the relay, recipe sync and dedupe convergence, caps, and tombstone purge.
+  - `test/v050-sync-worker.test.mjs` (7): the real Worker in `wrangler dev --local` with an isolated config, checking wrong token, wrong origin, compare-and-set, size caps, re-key close, rate limit, and no plaintext in the Durable Object's files.
+  - `tools/e2e/sync.mjs`: two browsers pair by scanning a QR image through a fake camera, then add, check, delete and sync recipes both ways, including offline, re-key and stop.
+
+### Changed
+- **The ⋮ menu** adds Share list after Clear checked, so it is the first item on the other tabs.
+- **Scanner** also looks for a QR code in a center square every third frame when no barcode is read (vendored ZXing QR reader, `src/vendor/zxing-qr.js`).
+- Pairing uses the existing Scan button, which needs the household passphrase to be unlocked first.
+
+### Notes
+- Approximate encrypted sizes:
+  - list item: about 1.1 KB;
+  - Favorites row: about 0.6 KB;
+  - typical recipe (10 ingredients, 8 steps): about 3.5 KB;
+  - large recipe (25 ingredients, 18 steps): about 6.4 KB.
+  - 50 recipes and 200 items come to about 0.4-0.5 MB, well under the 8 MB and 2,000-record caps.
+- Stop syncing is local to the phone. To cut off a phone you no longer have, use New QR code on the other phone.
+
 ## [0.4.5-alpha] - 2026-12-07 (alpha)
 
 The recipe link box now reads the page (through a small link-reader Worker), item rows on every tab share one two-line layout, Recipes is organized around My Recipes, and Backup & restore is one menu item. This is an alpha release. The saved list (`shopsmartr:v1`) is unchanged; settings and photos ride in their own stores and in the backup file.

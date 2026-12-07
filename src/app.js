@@ -24,6 +24,11 @@ import * as Scan from './scan.js';
 import * as Imp from './importer.js';
 import { getLibrary, photoBackupBytes, formatBytes } from './photos.js';
 import { watchTabbar } from './layout.js';
+import * as SyncC from './synccrypto.js';
+import { createSync, MSG as SYNC_MSG } from './sync.js';
+import { stable } from './syncmodel.js';
+import { LINK_WORKER_ORIGIN } from './linkfetch.js';
+import { convergeImports, twinMoves } from './myrecipes.js';
 
 const el = (id) => document.getElementById(id);
 const SCREENS = ['list', 'shop', 'recipes', 'favorites', 'stores'];
@@ -50,6 +55,7 @@ function commit(next) {
   const focus = focusKey();
   renderAll();
   restoreFocus(focus);
+  syncKick();
 }
 
 const CANT_SAVE = `This browser isn't letting ${APP_NAME} save, so your list will be lost when you close this page. Back it up to keep a copy.`;
@@ -135,6 +141,7 @@ function renderStoreBtn() {
 function commitFavs(next, focus) {
   favs = next;
   if (!F.saveFavorites(favs)) warnCantSave();
+  syncKick();
   renderFavs();
   UI.syncStars(favKeys());   // stars on Shop results and list rows follow Favorites everywhere
   rxApi?.syncStars();
@@ -1036,6 +1043,7 @@ async function menuAction(action) {
   else if (action === 'clear') clearCheckedFlow(opener);
   else if (action === 'about') openAbout(opener);
   else if (action === 'ads') openAds(opener);
+  else if (action === 'sharelist') openShare(opener);
 }
 
 // ---------- Theme (v0.2.5) ----------
@@ -1279,6 +1287,7 @@ function bindHousehold() {
 
 // ---------- Routing ----------
 function route() {
+  if (SyncC.isPairHash(location.hash)) { takePairHash(); return; }   // v0.5.0: a Share list link opened in this app
   const hash = location.hash.slice(1);
   const want = MOVED[hash.split('/')[0]] ?? hash.split('/')[0];
   let screen = SCREENS.includes(want) ? want : (state.selectedStoreIds.length || state.items.length ? 'list' : 'stores');
@@ -1876,7 +1885,8 @@ async function openScan() {
     const { startScanner } = await import('./scanner.js');
     if (!dlg.open) return;
     let sess = null;
-    const cam = await startScanner(el('scan-video'), { view: dlg.querySelector('.scan-view'), onFrame: (r) => sess?.frame(r) });
+    // v0.5.0: a QR code read goes to the Share list check, never into the product scan session.
+    const cam = await startScanner(el('scan-video'), { view: dlg.querySelector('.scan-view'), onFrame: (r) => { if (r?.format === 'qr_code') { sess?.frame(null); onScannedQr(r.text); return; } sess?.frame(r); } });
     if (!dlg.open) { cam.stop(); return; }
     scanner = cam;
     el('scan-torch').hidden = !scanner.torch;   // torch only where the camera offers one
@@ -2095,6 +2105,185 @@ async function initPrices() {
   }
 }
 
+// ---------- v0.5.0: Share list (list + recipe sync between phones) ----------
+// Pairing: ⋮ › Share list shows a QR code holding the list id, the 256-bit key and the write token, all in the link's
+// #fragment. The other phone reads it with the Scan button. The sync engine (src/sync.js) does the rest.
+const appUrls = () => [LIVE_URL, `${location.origin}${location.pathname}`];
+let sync = null;
+let syncSt = { state: 'off' };
+let applyingRemote = false;
+let shareOpener = null;
+let shareQrOpen = false;
+let shareQrDrawn = '';
+let pairBusy = false;
+let pendingPair = null;
+function syncKick() { if (!applyingRemote) sync?.kick(); }
+const syncLocal = () => ({ items: state.items, userRows: Imp.loadUserRecipes(), savedRows: favs.recipes ?? [] });
+/** The merged view from the other phone -> this phone's stores (only what differs; photos are moved, never sent). */
+function applySynced({ items, userRows, savedRows, moves = [] }) {
+  applyingRemote = true;
+  try {
+    if (stable(items) !== stable(state.items)) {
+      state = { ...state, items };
+      if (!saveState(state)) warnCantSave();
+      const focus = focusKey(); renderAll(); restoreFocus(focus);
+    }
+    let recipes = false;
+    if (stable(userRows) !== stable(Imp.loadUserRecipes())) { Imp.saveUserRecipes(userRows); recipes = true; }
+    if (stable(savedRows) !== stable(favs.recipes ?? [])) commitFavs({ ...favs, recipes: savedRows });
+    if (moves.length) movePhotos(moves).finally(() => { rxApi?.reloadPhotos?.(); rxApi?.reloadUser?.(); });
+    else if (recipes) rxApi?.reloadUser?.();
+  } finally { applyingRemote = false; }
+}
+/** A recipe twin merged away by sync: its on-device photo moves to the surviving recipe (when that has none). */
+async function movePhotos(moves) {
+  const lib = getLibrary();
+  try { await lib.load(); } catch { return; }
+  for (const { from, to } of moves) {
+    if (!lib.has(from)) continue;
+    if (!lib.has(to)) await lib.set(to, lib.blob(from));
+    await lib.remove(from);
+  }
+}
+function syncAgo(ms) {
+  if (!ms) return '';
+  const s = Math.round((Date.now() - ms) / 1000);
+  if (s < 60) return 'just now';
+  return `at ${new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+}
+/** The sheet's one-line state and its color. */
+function shareStateText(s) {
+  const others = Math.max(0, (s.devices || 0) - 1);
+  const paired = others > 0;
+  const waiting = 'Waiting for the other phone to scan this code';
+  switch (s.state) {
+    case 'ok': return paired ? [`Synced with ${others === 1 ? 'your other phone' : `${others} other phones`} · ${syncAgo(s.lastSync)}`, 'ok'] : [waiting, 'waiting'];
+    case 'syncing': case 'idle': return paired ? ['Syncing…', 'syncing'] : [waiting, 'waiting'];
+    case 'offline': return [`${s.message}${s.pending ? ` (${s.pending} waiting)` : ''}`, 'offline'];
+    case 'off': return ['Not shared', 'off'];
+    default: return [s.message || SYNC_MSG.unavailable, s.state];
+  }
+}
+function onSyncStatus(s) {
+  const was = syncSt.state;
+  syncSt = s;
+  const sub = el('share-sub');
+  if (sub) sub.textContent = s.closed ? 'Stopped' : s.paired ? 'On' : '';
+  if (s.state !== was && (s.state === 'closed' || s.state === 'full' || s.state === 'bad_token') && !el('share-sheet')?.open) UI.toast(s.message, undefined, 8000);
+  if (el('share-sheet')?.open) renderShare();
+}
+function renderShare() {
+  const s = syncSt; const p = sync?.pairing();
+  const [text, kind] = shareStateText(s);
+  el('share-state-text').textContent = text;
+  el('share-state').dataset.state = kind;
+  const paired = (s.devices || 0) > 1;
+  const showQr = !!p && (!paired || shareQrOpen);
+  el('share-qr-box').hidden = !showQr;
+  el('share-lead').hidden = !showQr;
+  el('share-show').hidden = !p || showQr;
+  el('share-show').setAttribute('aria-expanded', String(showQr));
+  el('share-rekey').hidden = !s.paired || !!s.closed;   // a stopped pairing: scan the other phone's new code instead
+  el('share-stop').hidden = !s.paired;
+  if (showQr) {
+    const url = SyncC.pairingUrl(`${location.origin}${location.pathname}`, p);
+    if (url !== shareQrDrawn) {
+      shareQrDrawn = url;
+      import('./qr.js').then(({ drawQr }) => drawQr(el('share-qr'), url)).catch(() => { el('share-state-text').textContent = 'Couldn\'t draw the code. Close this and try again.'; });
+    }
+  }
+}
+async function openShare(opener = null) {
+  if (!sync) return;
+  const dlg = el('share-sheet');
+  if (dlg.open) return;
+  shareOpener = opener; shareQrOpen = false;
+  await sync.share();
+  dlg.showModal();
+  renderShare();
+  dlg.querySelector('[data-close]').focus({ preventScroll: true });
+}
+async function rekeyFlow() {
+  const v = await confirmDialog({
+    title: 'Make a new QR code?',
+    body: ['The other phone stops syncing until it scans the new code. Your list and recipes stay on both phones.', 'Use this if someone else saw the code, or when you replace a phone.'],
+    actions: [{ label: 'Cancel', value: 'cancel', kind: 'secondary' }, { label: 'New QR code', value: 'rekey', kind: 'primary' }],
+    initial: 'cancel', returnFocus: el('share-rekey'),
+  });
+  if (v !== 'rekey') return;
+  shareQrOpen = true;
+  await sync.rekey();
+  renderShare();
+  UI.toast('New QR code made. Scan it on the other phone to keep syncing.');
+}
+async function stopFlow() {
+  const v = await confirmDialog({
+    title: 'Stop syncing on this phone?',
+    body: ['Your list and recipes stay on this phone. The other phone keeps its own copy.', 'To sync again, scan a Share list code with this phone.'],
+    actions: [{ label: 'Cancel', value: 'cancel', kind: 'secondary' }, { label: 'Stop syncing', value: 'stop', kind: 'danger' }],
+    initial: 'cancel', returnFocus: el('share-stop'),
+  });
+  if (v !== 'stop') return;
+  await sync.stop();
+  shareQrDrawn = '';
+  if (el('share-sheet').open) el('share-sheet').close();
+  UI.toast('Stopped syncing on this phone');
+}
+/** A scanned (or opened) Share list code: ask, then join. */
+async function offerJoin(p) {
+  if (!sync || pairBusy) return;
+  pairBusy = true;
+  try {
+    const cur = sync.pairing();
+    if (cur && cur.listId === p.listId && cur.key === p.key) { UI.toast('This phone already syncs with that list'); return; }
+    const body = ['Your list and My Recipes on this phone are combined with the other phone\'s, and stay in sync from now on.', 'Photos you took stay on this phone.'];
+    if (cur) body.push('This phone stops syncing with the list it shares now.');
+    const v = await confirmDialog({ title: 'Sync with the other phone?', body, actions: [{ label: 'Cancel', value: 'cancel', kind: 'secondary' }, { label: 'Sync', value: 'join', kind: 'primary' }], initial: 'join' });
+    if (v !== 'join') return;
+    await sync.join(p);
+    shareQrDrawn = '';
+    await openShare(null);
+  } finally { pairBusy = false; }
+}
+/** The Scan camera read a QR code. A Share list code joins; anything else is ignored with a hint. */
+function onScannedQr(text) {
+  const p = SyncC.parsePairing(text, appUrls());
+  if (!p) { scanHint('That QR code isn\'t a Share list code.'); return; }
+  if (pairBusy) return;
+  Scan.buzz();
+  abandonScan();
+  offerJoin(p);
+}
+/** #pair=… in the address (the code opened as a link): the secret leaves the address bar and history at once. */
+function takePairHash() {
+  const href = location.href;
+  history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+  const p = SyncC.parsePairing(href, appUrls());
+  route();
+  if (!p) return;
+  if (sync) offerJoin(p); else pendingPair = p;
+}
+function bindShare() {
+  const dlg = el('share-sheet');
+  dlg.querySelector('[data-close]').addEventListener('click', () => dlg.close());
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener('close', () => { if (shareOpener?.isConnected && shareOpener.offsetParent) shareOpener.focus({ preventScroll: true }); shareOpener = null; });
+  el('share-show').addEventListener('click', () => { shareQrOpen = true; renderShare(); el('share-qr')?.focus?.(); });
+  el('share-rekey').addEventListener('click', rekeyFlow);
+  el('share-stop').addEventListener('click', stopFlow);
+}
+function initSync() {
+  bindShare();
+  sync = createSync({
+    origin: LINK_WORKER_ORIGIN, getLocal: syncLocal, applyLocal: applySynced, onStatus: onSyncStatus,
+    clean: { item: (r) => ({ id: r.id, ...L.cleanItemInput(r), checked: Boolean(r.checked) }), user: (r) => Imp.cleanUserRecipe(r), saved: (r) => F.cleanSavedRecipe(r) },
+    converge: convergeImports, twins: twinMoves,
+  });
+  Imp.onUserRecipesSaved(syncKick);
+  sync.start(window);
+  if (pendingPair) { const p = pendingPair; pendingPair = null; sync.ready.then(() => offerJoin(p)); }
+}
+
 async function init() {
   document.querySelectorAll('[data-version]').forEach((n) => { n.textContent = `v${VERSION}`; });
   document.querySelectorAll('[data-version-plain]').forEach((n) => { n.textContent = VERSION; });
@@ -2114,6 +2303,7 @@ async function init() {
   bindIconSheet();
   bindAbout();
   bindInputModality();
+  initSync();
   rxApi = initRecipes({
     getState: () => state, commit, getFavs: () => favs, commitFavs: (next) => commitFavs(next),
     getFeed: () => feed, getShopStore: () => shop.store, directory: () => data.byId,

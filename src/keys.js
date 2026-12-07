@@ -59,8 +59,11 @@ export const KEY_REGISTRY = [
   { key: 'shopsmartr:beforeClear:v1.bak', cls: 'exclude', what: 'local copy before Clear checked items' },
   { key: 'shopsmartr:beforeSwitch:v1.bak', cls: 'exclude', what: 'local copy of the list before a Shop at store switch (v0.3.0)' },
 ];
-/** Storage outside localStorage, always excluded: derived AES keys for the price and recipe feeds. */
-export const EXCLUDED_STORES = [{ indexedDB: 'shopsmartr-keys', what: 'derived feed keys (never the passphrase)' }];
+/** Storage outside localStorage, always excluded: derived AES keys for the price and recipe feeds, and (v0.5.0) sync state. */
+export const EXCLUDED_STORES = [
+  { indexedDB: 'shopsmartr-keys', what: 'derived feed keys (never the passphrase)' },
+  { indexedDB: 'shopsmartr-sync', what: 'v0.5.0 sync: the Share list pairing secret (list id, key, write token), device id, merge records and the offline outbox. Never in a backup: a restored phone pairs again' },
+];
 /** v0.4.5: IndexedDB that a full backup DOES carry (as base64 in the file's `photos` section): the user's own recipe photos. */
 export const BACKED_UP_STORES = [{ indexedDB: 'shopsmartr-photos', store: 'recipePhotos', section: 'photos', what: "the user's own recipe photos (JPEG blobs, no EXIF)" }];
 

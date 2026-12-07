@@ -554,8 +554,13 @@ export function loadUserRecipes(storage = globalThis.localStorage) {
 }
 /** Writes the store; returns false when storage is full or blocked (the caller tells the user). */
 export function saveUserRecipes(rows, storage = globalThis.localStorage) {
-  try { storage.setItem(USER_RECIPES_KEY, JSON.stringify({ schema: USER_RECIPES_SCHEMA, recipes: cleanUserRecipes(rows) })); return true; } catch { return false; }
+  try { storage.setItem(USER_RECIPES_KEY, JSON.stringify({ schema: USER_RECIPES_SCHEMA, recipes: cleanUserRecipes(rows) })); } catch { return false; }
+  try { userRecipesHook?.(); } catch { /* sync's problem, not the save's */ }
+  return true;
 }
+/** v0.5.0: called after every successful save of the recipe store (list + recipe sync picks the change up). */
+let userRecipesHook = null;
+export function onUserRecipesSaved(fn) { userRecipesHook = typeof fn === 'function' ? fn : null; }
 /** Saved rows -> recipe objects in the feed's prepared shape (cat "imported", imported: true). */
 export function prepareUserRecipes(rows) {
   const doc = { schema: RECIPES_SCHEMA, recipes: rows.map((r) => ({ id: r.id, title: r.title, cat: IMPORT_CAT, servings: r.servings, times: r.times, image: null, url: r.url || null, ing: r.lines.map((l) => parseIngredientLine(l)).filter(Boolean), steps: r.steps })) };

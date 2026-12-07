@@ -13,7 +13,7 @@ const MILK = A('07789094427'); const EGGS = A('07789055474'); const UNKNOWN = A(
 const G = (u) => `00${u}`;
 
 test('version 0.4.x-alpha in version.js, package.json and a 0.4.2-alpha CHANGELOG section (or later)', () => {
-  assert.match(VERSION, /^0\.4\.\d+-alpha(\.\d+)?$/);   // exact version is checked in v043.test.mjs
+  assert.match(VERSION, /^0\.[45]\.\d+-alpha(\.\d+)?$/);   // exact version is checked in v043.test.mjs
   assert.equal(JSON.parse(read('package.json')).version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.4\.2-alpha\] - \d{4}-\d{2}-\d{2} \(alpha\)/);
 });

@@ -42,7 +42,7 @@ const pricedAt90 = (sku) => { const l = C.storeLookup(cat90, 'wegmans:90', byId)
 const line = (id, sku, o = {}) => { const f = pricedAt90(sku); return { id, name: C.getItem(cat90, C.skuIndex(cat90, 'wegmans:90').get(sku)).name, qty: 1, unit: '', notes: '', storeId: f.storeId, priced: f.priced, checked: false, ...o }; };
 
 test('version 0.3.0-alpha (or later) in version.js, package.json and the CHANGELOG', () => {
-  assert.match(VERSION, /^0\.[34]\.\d+-alpha(\.\d+)?$/);   // v0.4.1: exact version is checked in v041.test.mjs
+  assert.match(VERSION, /^0\.[345]\.\d+-alpha(\.\d+)?$/);   // v0.4.1: exact version is checked in v041.test.mjs
   assert.equal(json('package.json').version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.3\.0-alpha\]/);
 });

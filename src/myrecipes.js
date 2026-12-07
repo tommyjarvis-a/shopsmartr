@@ -64,3 +64,45 @@ export function myRecipes({ saved = [], user = [], byId = new Map() } = {}) {
   }
   return out.sort((a, b) => stamp(b) - stamp(a) || a.id.localeCompare(b.id)).map(({ at, ...rest }) => rest);
 }
+
+/**
+ * v0.5.0 sync: makes imported/typed recipes that are the same page ONE stored recipe on every phone, so a delete or an
+ * edit can't leave a twin behind. Same rules as the My Recipes fold (L76 normUrl; the richer record wins, ties go to
+ * the lower id), but applied to the store itself, and only between rows that share a normalised URL. Because both
+ * phones hold the same rows after a merge, both pick the same winner. A saved (Favorites) row that pointed at a twin
+ * points at the winner; `moves` says which twin's on-device photo the winner should take ({ from, to }).
+ */
+export function convergeImports(userRows = [], savedRows = []) {
+  const score = (r) => richness({ ...r, ing: r.lines });
+  const best = new Map();
+  for (const r of userRows) {
+    const k = normUrl(r.url);
+    if (!k) continue;
+    const cur = best.get(k);
+    if (!cur || score(r) > score(cur) || (score(r) === score(cur) && r.id < cur.id)) best.set(k, r);
+  }
+  const lose = new Map();   // loser id -> winner id
+  for (const r of userRows) { const k = normUrl(r.url); const w = k ? best.get(k) : null; if (w && w.id !== r.id) lose.set(r.id, w.id); }
+  if (!lose.size) return { userRows, savedRows, moves: [], changed: false };
+  const saved = []; const have = new Set();
+  for (const s of savedRows) {
+    const id = lose.get(s.id) ?? s.id;
+    if (have.has(id)) continue;
+    have.add(id);
+    saved.push(id === s.id ? s : { ...s, id });
+  }
+  return { userRows: userRows.filter((r) => !lose.has(r.id)), savedRows: saved, moves: [...lose].map(([from, to]) => ({ from, to })), changed: true };
+}
+
+/** v0.5.0 sync: recipes that left this phone because a twin of the same page survived -> [{ from, to }] photo moves. */
+export function twinMoves(prevRows = [], nextRows = []) {
+  const keep = new Map(); const ids = new Set(nextRows.map((r) => r.id));
+  for (const r of nextRows) { const k = normUrl(r.url); if (k && !keep.has(k)) keep.set(k, r.id); }
+  const out = [];
+  for (const r of prevRows) {
+    if (ids.has(r.id)) continue;
+    const to = keep.get(normUrl(r.url));
+    if (to && to !== r.id) out.push({ from: r.id, to });
+  }
+  return out;
+}

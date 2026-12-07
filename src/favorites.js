@@ -199,7 +199,7 @@ export function starRecipe(fav, recipe) {
 
 // ---------- saved recipes (v0.2.0, Favorites › Recipes) ----------
 /** A saved recipe: { id, source, title, image, savedAt }. title/image are a snapshot for the grid. */
-function cleanSavedRecipe(r) {
+export function cleanSavedRecipe(r) {
   if (!r || typeof r !== 'object') return null;
   const id = typeof r.id === 'string' || typeof r.id === 'number' ? String(r.id).trim().slice(0, 40) : '';
   const title = String(r.title ?? '').trim().replace(/\s+/g, ' ').slice(0, 160);

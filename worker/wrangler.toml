@@ -2,9 +2,9 @@
 # No account id and no tokens in this file: `wrangler login` on the deploying machine (or the account id in the
 # CLOUDFLARE_ACCOUNT_ID environment variable) supplies the account at deploy time.
 #
-# Phase B (0.5.0 sync) is meant to live in this same Worker, so the app keeps ONE extra origin in its CSP
-# connect-src: add /sync/* routes in src/index.js, plus a SQLite-backed Durable Object binding and a
-# [[migrations]] block here (see README.md).
+# v0.5.0-alpha: /sync/<listId> (list + recipe sync relay) lives in this same Worker, so the app keeps ONE extra origin
+# in its CSP connect-src. The relay is a SQLite-backed Durable Object (SyncList, src/sync.js) that stores ciphertext only.
+# Try it on the separate staging Worker first: `npx wrangler deploy --env staging` (name recipe-link-fetch-staging).
 name = "recipe-link-fetch"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
@@ -21,6 +21,46 @@ name = "LINK_RATE_LIMITER"
 namespace_id = "4501"
 simple = { limit = 20, period = 60 }
 
+# v0.5.0: /sync/* gets its own per-IP limit (two phones polling every ~5 s behind one home IP fit easily).
+[[ratelimits]]
+name = "SYNC_RATE_LIMITER"
+namespace_id = "4502"
+simple = { limit = 120, period = 60 }
+
+[[durable_objects.bindings]]
+name = "SYNC_LISTS"
+class_name = "SyncList"
+
+[[migrations]]
+tag = "v1-sync"
+new_sqlite_classes = ["SyncList"]
+
 # Nothing logged beyond Cloudflare's defaults: Workers Logs stay off and the code never calls console.
 [observability]
+enabled = false
+
+# Staging copy for the 0.5.0 Tester gate. Bindings are not inherited by environments, so they are repeated here.
+[env.staging]
+name = "recipe-link-fetch-staging"
+workers_dev = true
+preview_urls = false
+
+[env.staging.vars]
+ALLOWED_ORIGIN = "https://tommyjarvis-a.github.io"
+
+[[env.staging.ratelimits]]
+name = "LINK_RATE_LIMITER"
+namespace_id = "4511"
+simple = { limit = 20, period = 60 }
+
+[[env.staging.ratelimits]]
+name = "SYNC_RATE_LIMITER"
+namespace_id = "4512"
+simple = { limit = 120, period = 60 }
+
+[[env.staging.durable_objects.bindings]]
+name = "SYNC_LISTS"
+class_name = "SyncList"
+
+[env.staging.observability]
 enabled = false

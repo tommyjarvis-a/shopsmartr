@@ -306,6 +306,22 @@ export function scanRoi(vw, vh, viewW = 0, viewH = 0, { fx = 0.8, fy = 0.4, cap 
 }
 
 /**
+ * v0.5.0: the square the QR reader looks at (Share list codes): the middle `f` of the shorter side of the visible
+ * picture, centered, scaled down to at most `cap` px. The retail box above is too short for a square code.
+ */
+export function qrRoi(vw, vh, viewW = 0, viewH = 0, { f = 0.9, cap = 720 } = {}) {
+  let visW = vw; let visH = vh;
+  if (viewW > 0 && viewH > 0 && vw > 0 && vh > 0) {
+    const s = Math.max(viewW / vw, viewH / vh);
+    visW = Math.min(vw, viewW / s); visH = Math.min(vh, viewH / s);
+  }
+  const side = Math.max(1, Math.round(Math.min(visW, visH) * f));
+  const k = Math.min(1, cap / side);
+  const d = Math.max(1, Math.round(side * k));
+  return { sx: Math.round((vw - side) / 2), sy: Math.round((vh - side) / 2), sw: side, sh: side, dw: d, dh: d };
+}
+
+/**
  * The viewfinder's state machine. Feed it every decoded frame (or null for "nothing read") with frame(); it
  * reports colors/hints through onState and decides when a code is accepted.
  *  - red: nothing read (hint HOLD_HINT).

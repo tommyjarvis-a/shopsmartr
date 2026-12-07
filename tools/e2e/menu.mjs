@@ -30,11 +30,11 @@ const menuRows = (page) => page.$$eval('#export-menu .mi, #export-menu [data-act
   ok(await page.$eval('#love-box', (e) => e.hidden), 'new install: no love note in the menu');
   const rows = await menuRows(page);
   ok(JSON.stringify(rows.map((r) => r.replace(/\s*(All|Off)$/, ''))) !== '[]', `list menu rows: ${rows.join(' | ')}`);
-  ok(['Check all', 'Uncheck all', 'Clear checked', 'Backup & restore', 'Weekly ads', 'Settings', 'About'].every((t, i) => (rows[i] || '').startsWith(t)) && rows.length === 7, 'list tab menu = Check all / Uncheck all / Clear checked / Backup & restore / Weekly ads / Settings / About');
+  ok(['Check all', 'Uncheck all', 'Clear checked', 'Share list', 'Backup & restore', 'Weekly ads', 'Settings', 'About'].every((t, i) => (rows[i] || '').startsWith(t)) && rows.length === 8, 'list tab menu = Check all / Uncheck all / Clear checked / Share list (v0.5.0) / Backup & restore / Weekly ads / Settings / About');
   ok(!rows.some((r) => /Back up$|^Restore|Export|Theme|App icon|Household/.test(r)), 'no Back up, Restore, Export, Theme, App icon or Household in the menu');
   await page.keyboard.press('Escape');
   await page.goto(`${URL_}#favorites`); await page.waitForSelector('#fav-list .row'); await openMenu(page);
-  const r2 = await menuRows(page); ok(JSON.stringify(r2.map((x) => x.replace(/v\d.*$/, ''))) === JSON.stringify(['Backup & restore', 'Weekly ads', 'Settings', 'About']), `other tabs: ${r2.join(' | ')}`);
+  const r2 = await menuRows(page); ok(JSON.stringify(r2.map((x) => x.replace(/v\d.*$/, ''))) === JSON.stringify(['Share list', 'Backup & restore', 'Weekly ads', 'Settings', 'About']), `other tabs: ${r2.join(' | ')}`);
   await page.keyboard.press('Escape');
   // Settings sheet + the checkbox
   await openMenu(page); await page.click('#export-menu [data-action="settings"]'); await page.waitForSelector('#settings-sheet[open]');
