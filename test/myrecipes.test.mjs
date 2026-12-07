@@ -33,11 +33,11 @@ test('myRecipes: same id collapses, keeping the richer record and both flags', (
   assert.ok(list[0].saved && list[0].imported);
 });
 
-test('myRecipes: same normalised URL collapses across ids (www, trailing slash, query, hash, case)', () => {
-  assert.equal(normUrl('https://WWW.Example.com/Recipes/Soup/?utm_source=x#top'), 'example.com/recipes/soup');
+test('myRecipes: same normalised URL collapses across ids (www, trailing slash, tracking query, hash)', () => {
+  assert.equal(normUrl('https://WWW.Example.com/Recipes/Soup/?utm_source=x#top'), 'https://example.com/Recipes/Soup');
   assert.equal(normUrl('ftp://x.example/a'), ''); assert.equal(normUrl('not a url'), ''); assert.equal(normUrl(''), '');
   const poor = imp('u-1', 'Soup (older)', 'https://example.com/recipes/soup', '2026-12-01T00:00:00Z', { ing: [{}], steps: [] });
-  const rich = imp('u-2', 'Soup', 'https://www.example.com/recipes/soup/?x=1', '2026-12-02T00:00:00Z', { ing: [{}, {}, {}, {}], steps: ['1', '2'], image: 'https://img.example/p.jpg' });
+  const rich = imp('u-2', 'Soup', 'https://www.example.com/recipes/soup/?utm_campaign=email#top', '2026-12-02T00:00:00Z', { ing: [{}, {}, {}, {}], steps: ['1', '2'], image: 'https://img.example/p.jpg' });
   const list = myRecipes({ user: [poor, rich] });
   assert.equal(list.length, 1);
   assert.equal(list[0].id, 'u-2', 'the richer record wins');
@@ -46,6 +46,59 @@ test('myRecipes: same normalised URL collapses across ids (www, trailing slash, 
   const sv = myRecipes({ saved: [saved('wf-9', 'Chili', '2026-12-01T00:00:00Z')], user: [imp('u-3', 'Chili', 'https://www.wegmans.com/recipes/wf-9/', '2026-12-02T00:00:00Z', { ing: [{}], steps: [] })], byId: new Map([['wf-9', feed('wf-9')]]) });
   assert.equal(sv.length, 1, 'a saved feed recipe and an import of the same page are one recipe');
   assert.equal(sv[0].id, 'wf-9');
+});
+
+test('L76: the same path with different meaningful query strings shows both cards', () => {
+  assert.equal(normUrl('https://site.example/recipe.php?id=1'), 'https://site.example/recipe.php?id=1');
+  assert.equal(normUrl('https://site.example/recipe.php?id=2'), 'https://site.example/recipe.php?id=2');
+  assert.notEqual(normUrl('https://site.example/recipe.php?id=1'), normUrl('https://site.example/recipe.php?id=2'));
+  const list = myRecipes({ user: [
+    imp('u-1', 'Recipe one', 'https://site.example/recipe.php?id=1', '2026-12-01T00:00:00Z'),
+    imp('u-2', 'Recipe two', 'https://site.example/recipe.php?id=2', '2026-12-02T00:00:00Z'),
+  ] });
+  assert.deepEqual(list.map((e) => e.id).sort(), ['u-1', 'u-2']);
+  // path case is part of the identity too (/PIE is not /pie)
+  assert.notEqual(normUrl('https://site.example/PIE'), normUrl('https://site.example/pie'));
+  const cased = myRecipes({ user: [imp('u-a', 'Pie', 'https://site.example/PIE', '2026-12-01T00:00:00Z'), imp('u-b', 'pie', 'https://site.example/pie', '2026-12-02T00:00:00Z')] });
+  assert.deepEqual(cased.map((e) => e.id).sort(), ['u-a', 'u-b']);
+});
+
+test('L76: URLs that differ only in utm, similar tracking params, or the fragment collapse into one card', () => {
+  assert.equal(normUrl('https://www.Example.com/bread/?b=2&a=1&utm_source=x&fbclid=Iw&gclid=C&mc_cid=1&mc_eid=2#section'), 'https://example.com/bread?a=1&b=2', 'scheme and host lowercased, www and fragment dropped, tracking params stripped, remaining params in a stable order');
+  assert.equal(normUrl('http://example.com/bread?b=2&a=1'), 'http://example.com/bread?a=1&b=2', 'http stays http (the scheme is part of the address)');
+  const list = myRecipes({ user: [
+    imp('u-1', 'Bread (shared)', 'https://example.com/bread?utm_medium=email#top', '2026-12-01T00:00:00Z', { ing: [{}], steps: [] }),
+    imp('u-2', 'Bread', 'https://www.example.com/bread/?fbclid=abc&utm_source=ig', '2026-12-02T00:00:00Z', { ing: [{}, {}, {}], steps: ['1', '2'], image: 'https://img.example/b.jpg' }),
+  ] });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, 'u-2');
+  assert.deepEqual(list[0].also, ['u-1']);
+});
+
+test('L76: an id match wins even when the URLs differ', () => {
+  const list = myRecipes({
+    saved: [saved('u-1', 'Snapshot', '2026-12-05T00:00:00Z', { source: 'import' })],
+    user: [imp('u-1', 'Full import', 'https://a.example/r?id=9', '2026-12-02T00:00:00Z', { ing: [{}, {}, {}], steps: ['a', 'b'] })],
+  });
+  assert.equal(list.length, 1, 'same id is one card, even if the addresses are different');
+  assert.equal(list[0].id, 'u-1');
+  assert.ok(list[0].saved && list[0].imported);
+  assert.equal(list[0].recipe.title, 'Full import', 'the richer record is the one shown');
+  assert.deepEqual(list[0].also, []);
+});
+
+test('L76: a photo on a folded duplicate still carries over to the kept card', async () => {
+  const P = await import('../src/photos.js');
+  const a = imp('u-aaaaaaa1', "Mom's bread", 'https://example.org/bread?utm_source=x', '2026-12-03T00:00:00Z', { ing: [{}], steps: [] });
+  const b = imp('u-bbbbbbb2', "Mom's bread", 'https://www.example.org/bread/', '2026-12-01T00:00:00Z', { ing: [{}, {}, {}], steps: ['Mix.', 'Bake.'] });
+  const entries = myRecipes({ saved: [], user: [a, b], byId: new Map() });
+  assert.equal(entries.length, 1);
+  const win = entries[0].recipe.id, lose = win === a.id ? b.id : a.id;
+  const lib = P.createLibrary({ store: P.memoryPhotoStore(), urls: P.urlCache({ createObjectURL: (x) => 'blob:x', revokeObjectURL() {} }) });
+  await lib.set(lose, new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' }));
+  assert.deepEqual(P.adoptions(entries, lib.has), [{ from: lose, to: win }]);
+  assert.equal((await lib.adopt(entries)).length, 1);
+  assert.ok(lib.has(win), 'the kept card has the photo');
 });
 
 test('myRecipes: no data is lost and nothing is rewritten (every input id is in the output or reported as folded)', () => {

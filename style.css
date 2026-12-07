@@ -1543,10 +1543,10 @@ body, .app { min-height: 100vh; min-height: 100dvh; }
 .r2 .r2-actions .r2-act-rm { background: var(--r2-del); color: var(--r2-on-del); }
 .r2 .r2-actions .r2-act-fav:hover, .r2 .r2-actions .r2-act-rm:hover { filter: brightness(.96); }
 .r2-act-lbl { display: block; }
-/* the favorite mark: yellow fill, dark-gold edge (the edge carries the 3:1 non-text contrast on light backgrounds) */
+/* the favorite mark: a deeper gold fill that is ≥3:1 on the row by itself (L75); a darker stroke can stay */
 .r2 .r2-meta > .r2-fav { display: inline-flex; align-items: center; align-self: center; margin-right: 4px; }
 .r2 .r2-meta > .r2-fav[hidden] { display: none; }
-.r2 .r2-fav svg { width: 14px; height: 14px; fill: var(--color-sun); stroke: var(--color-orange-text); }
+.r2 .r2-fav svg { width: 14px; height: 14px; fill: var(--color-fav-star); stroke: var(--color-orange-text); }
 .r2 .r2-meta > .r2-fav:not([hidden]):not(:empty) + :not([hidden]):not(:empty)::before { content: none; }
 /* side links that line up with the details line (Stores "Hours & info", the list's "in recipe" badge) */
 .r2 > .info-link, .r2 > .in-rx { align-self: flex-end; margin-bottom: calc((var(--tap-min) - var(--r2-meta-lh)) / -2); }

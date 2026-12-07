@@ -50,6 +50,7 @@
   --color-primary-soft: #FDE4DD;
   --color-on-primary: #FFFFFF;
   --color-sun: #F4B21B;
+  --color-fav-star: #C17F00;   /* L75: favorite-star fill, ≥3:1 on the row, a deeper gold */
   --color-sun-soft: #FFF0C7;
   --color-on-sun: #3D2604;
   --color-orange-text: #B47500;
@@ -123,6 +124,7 @@
     --color-primary-soft: #43201C;
     --color-on-primary: #1E0806;
     --color-sun: #FFC94D;
+    --color-fav-star: var(--color-sun);   /* L75: dark themes already pass 3:1 with the sun gold */
     --color-sun-soft: #3B2D12;
     --color-on-sun: #2B1A03;
     --color-orange-text: #FFC94D;
@@ -165,6 +167,7 @@
   --color-primary-soft: #43201C;
   --color-on-primary: #1E0806;
   --color-sun: #FFC94D;
+  --color-fav-star: var(--color-sun);   /* L75: dark themes already pass 3:1 with the sun gold */
   --color-sun-soft: #3B2D12;
   --color-on-sun: #2B1A03;
   --color-orange-text: #FFC94D;
@@ -208,6 +211,7 @@
   --color-primary-soft: #E3EAFD;
   --color-on-primary: #FFFFFF;
   --color-sun: #FACC15;
+  --color-fav-star: #BE7A00;   /* L75: favorite-star fill, ≥3:1 on the row, a deeper gold */
   --color-sun-soft: #FEF6C8;
   --color-on-sun: #3A2E00;
   --color-orange-text: #9A6A00;
@@ -281,6 +285,7 @@
     --color-primary-soft: #1E2E5C;
     --color-on-primary: #0A1330;
     --color-sun: #FDE047;
+    --color-fav-star: var(--color-sun);   /* L75: dark themes already pass 3:1 with the sun gold */
     --color-sun-soft: #33300F;
     --color-on-sun: #2B2400;
     --color-orange-text: #FDE047;
@@ -323,6 +328,7 @@
   --color-primary-soft: #1E2E5C;
   --color-on-primary: #0A1330;
   --color-sun: #FDE047;
+  --color-fav-star: var(--color-sun);   /* L75: dark themes already pass 3:1 with the sun gold */
   --color-sun-soft: #33300F;
   --color-on-sun: #2B2400;
   --color-orange-text: #FDE047;
@@ -366,6 +372,7 @@
   --color-primary-soft: #F0E2F7;
   --color-on-primary: #FFFFFF;
   --color-sun: #E8A33A;
+  --color-fav-star: #C17800;   /* L75: favorite-star fill, ≥3:1 on the row, a deeper gold */
   --color-sun-soft: #FCEFD8;
   --color-on-sun: #3D2604;
   --color-orange-text: #9C6206;
@@ -439,6 +446,7 @@
     --color-primary-soft: #3A2752;
     --color-on-primary: #1E0B2E;
     --color-sun: #F2C14E;
+    --color-fav-star: var(--color-sun);   /* L75: dark themes already pass 3:1 with the sun gold */
     --color-sun-soft: #382A12;
     --color-on-sun: #2B1A03;
     --color-orange-text: #F2C14E;
@@ -481,6 +489,7 @@
   --color-primary-soft: #3A2752;
   --color-on-primary: #1E0B2E;
   --color-sun: #F2C14E;
+  --color-fav-star: var(--color-sun);   /* L75: dark themes already pass 3:1 with the sun gold */
   --color-sun-soft: #382A12;
   --color-on-sun: #2B1A03;
   --color-orange-text: #F2C14E;
@@ -524,6 +533,7 @@
   --color-primary-soft: #D3ECF8;
   --color-on-primary: #FFFFFF;
   --color-sun: #FF7A66;
+  --color-fav-star: #C47A00;   /* L75: favorite-star fill, ≥3:1 on the row, a deeper gold */
   --color-sun-soft: #FFE5DF;
   --color-on-sun: #3D1208;
   --color-orange-text: #C2381F;
@@ -598,6 +608,7 @@
     --color-primary-soft: #0F3A4D;
     --color-on-primary: #042030;
     --color-sun: #FF8F7A;
+    --color-fav-star: var(--color-sun);   /* L75: dark themes already pass 3:1 with the sun gold */
     --color-sun-soft: #3A1E19;
     --color-on-sun: #2B0D06;
     --color-orange-text: #FF9A87;
@@ -640,6 +651,7 @@
   --color-primary-soft: #0F3A4D;
   --color-on-primary: #042030;
   --color-sun: #FF8F7A;
+  --color-fav-star: var(--color-sun);   /* L75: dark themes already pass 3:1 with the sun gold */
   --color-sun-soft: #3A1E19;
   --color-on-sun: #2B0D06;
   --color-orange-text: #FF9A87;
@@ -683,6 +695,7 @@
   --color-primary-soft: #FFEDC7;
   --color-on-primary: #FFFFFF;
   --color-sun: #FFB01F;
+  --color-fav-star: #BB7A00;   /* L75: favorite-star fill, ≥3:1 on the row, a deeper gold */
   --color-sun-soft: #FFEFCC;
   --color-on-sun: #2B1A00;
   --color-orange-text: #A35F00;
@@ -756,6 +769,7 @@
     --color-primary-soft: #3A2C12;
     --color-on-primary: #15120F;
     --color-sun: #FFB547;
+    --color-fav-star: var(--color-sun);   /* L75: dark themes already pass 3:1 with the sun gold */
     --color-sun-soft: #3A2C12;
     --color-on-sun: #241500;
     --color-orange-text: #FFB547;
@@ -798,6 +812,7 @@
   --color-primary-soft: #3A2C12;
   --color-on-primary: #15120F;
   --color-sun: #FFB547;
+  --color-fav-star: var(--color-sun);   /* L75: dark themes already pass 3:1 with the sun gold */
   --color-sun-soft: #3A2C12;
   --color-on-sun: #241500;
   --color-orange-text: #FFB547;

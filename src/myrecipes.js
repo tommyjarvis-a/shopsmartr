@@ -4,14 +4,25 @@
 // backup keeps carrying both stores exactly as before. Duplicates are folded: same id first, then same normalised
 // page URL; the richer record is the one shown.
 
-/** A page address reduced to what identifies the recipe: host without "www.", path without a trailing slash; no query/hash. */
+/** Tracking params that don't identify a recipe (stripped). utm_* covers the whole family. */
+const TRACKING = /^(utm_.*|fbclid|gclid|gclsrc|dclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|mc_tc|igshid|twclid|yclid|ttclid|_hsenc|_hsmi|mkt_tok|wickedid|zanpid|srsltid|icid|ncid)$/i;
+
+/**
+ * A page address reduced to what identifies the recipe (L76).
+ * Lowercases the scheme and host (and drops a leading "www."), keeps the path's case, drops the #fragment,
+ * strips known tracking params, and keeps every other query param with the keys (and values) sorted.
+ */
 export function normUrl(u) {
   if (typeof u !== 'string' || !u.trim()) return '';
   let x;
   try { x = new URL(u.trim()); } catch { return ''; }
   if (x.protocol !== 'https:' && x.protocol !== 'http:') return '';
+  const host = x.hostname.toLowerCase().replace(/^www\./, '');
   const path = x.pathname.replace(/\/+$/, '');
-  return `${x.hostname.toLowerCase().replace(/^www\./, '')}${path}`.toLowerCase();
+  const params = [...x.searchParams].filter(([k]) => !TRACKING.test(k));
+  params.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+  const q = new URLSearchParams(params).toString();
+  return `${x.protocol}//${host}${path}${q ? `?${q}` : ''}`;
 }
 
 /** How much a record knows: used to keep the richer of two entries for the same recipe. */
