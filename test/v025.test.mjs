@@ -193,13 +193,13 @@ test('icon sprites: each theme set has every icon the app uses (missing ones com
 
 test('menu + sheet: Theme row is shown with the current name; picker has Auto/Light/Dark and a card list', () => {
   const html = read('index.html');
-  const row = html.match(/<button[^>]*data-action="theme"[^>]*>/)[0];
+  const row = html.match(/<button[^>]*data-set="theme"[^>]*>/)[0];   // v0.4.5: in the Settings sheet
   assert.ok(!/\bhidden\b|data-flag/.test(row), row);
   assert.match(html, /id="theme-sub"/);
   const sheet = html.slice(html.indexOf('id="theme-sheet"'), html.indexOf('</dialog>', html.indexOf('id="theme-sheet"')));
   assert.deepEqual([...sheet.matchAll(/name="mode" value="(\w+)"/g)].map((m) => m[1]), ['auto', 'light', 'dark']);
   assert.match(sheet, /id="theme-list"/);
-  assert.match(html, /data-action="appicon"/, 'App icon stays its own row');
+  assert.match(html, /data-set="appicon"/, 'App icon stays its own row (in Settings)');
   const pv = Th.previewStyle('coconut-lagoon', 'dark');
   assert.match(pv, /--pv-bg:#06161D/);
   assert.match(pv, /--pv-font-h:'HWH Preview Geometric'/);

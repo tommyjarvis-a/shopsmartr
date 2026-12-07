@@ -235,7 +235,7 @@ test('history: [{gtin, at}] deduped by GTIN, newest first, capped; bad entries d
   assert.equal(Scan.saveHistory([{ gtin: G(EGGS), at: 5 }], st), true);
   assert.deepEqual(JSON.parse(mem.get('shopsmartr:scanHistory:v1')), [{ gtin: G(EGGS), at: 5 }]);
   assert.equal(Scan.saveHistory([], { setItem: () => { throw new Error('full'); } }), false);
-  assert.equal(K.classifyKey('shopsmartr:scanHistory:v1'), 'exclude', 'not part of Save list / Restore');
+  assert.equal(K.classifyKey('shopsmartr:scanHistory:v1'), 'settings', 'v0.4.5: recent scans (GTINs and times, no prices) ride in a backup (prefs)');
 });
 
 test('recent items for an empty field: resolved via findProduct against the current feed, gone codes left out, max 10', () => {

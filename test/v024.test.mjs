@@ -116,10 +116,11 @@ test('global menu: v2 layout; no Clear list, My stores or Save & export; Theme r
   const html = read('index.html');
   const m = html.slice(html.indexOf('id="export-menu"'), html.indexOf('<div class="menu sort-menu" id="sort-menu"'));
   const acts = [...m.matchAll(/data-action="(\w+)"/g)].map((x) => x[1]);
-  for (const a of ['save', 'load', 'household', 'ads', 'appicon', 'about', 'export', 'checkall', 'uncheck', 'clear']) assert.ok(acts.includes(a), a);
+  // v0.4.5: love note (when on), the list-only actions, Backup & restore, Weekly ads, Settings, About. Nothing else.
+  assert.deepEqual(acts, ['checkall', 'uncheck', 'clear', 'backup', 'ads', 'settings', 'about']);
   assert.ok(m.indexOf('class="love"') < m.indexOf('data-action'), 'love note on top');
-  assert.ok(!/Clear list|My stores|Save &amp; export/.test(m));
-  assert.match(m, /data-action="theme"/);   // v0.2.5: the Theme row is shown (v025.test.mjs checks it isn't hidden)
+  assert.ok(!/Clear list|My stores|Save &amp; export|Export|Restore…|Back up</.test(m));
+  assert.ok(!/data-action="(save|load|csv|txt|copy|share|favcsv|export|theme|appicon|household)"/.test(m), 'the old Back up, Restore, Export and Settings rows are gone from the menu');
   assert.ok(!/only-list" data-menu-toggle/.test(html), 'the ⋮ button is on every tab');
   assert.match(html, /class="nav more" data-menu-toggle/, 'desktop side-nav More opens the same menu');
 });
@@ -138,7 +139,7 @@ test('key registry: every shopsmartr:* key used in src/ is classified (fails on 
   assert.equal(K.classifyKey('shopsmartr:favorites:v1.predupe.20261115T120000Z.bak'), 'exclude');
   for (const k of ['shopsmartr:v1', 'shopsmartr:favorites:v1', 'shopsmartr:shopStore:v1', 'shopsmartr:rxSwaps:v1']) assert.equal(K.classifyKey(k), 'backup', k);
   for (const k of ['shopsmartr:listSort:v1', 'shopsmartr:household:v1', 'shopsmartr:appIcon:v1', 'shopsmartr:rxStore:v1', 'shopsmartr:theme:v1', 'shopsmartr:mode:v1']) assert.equal(K.classifyKey(k), 'settings', k);
-  for (const k of ['shopsmartr:v1.bak', 'shopsmartr:beforeLoad:v1.bak', 'shopsmartr:beforeClear:v1.bak', 'shopsmartr:mergedSaves:v1', 'shopsmartr:backupMeta:v1', 'shopsmartr:notes:v1']) assert.equal(K.classifyKey(k), 'exclude', k);
+  for (const k of ['shopsmartr:v1.bak', 'shopsmartr:beforeLoad:v1.bak', 'shopsmartr:beforeClear:v1.bak', 'shopsmartr:mergedSaves:v1', 'shopsmartr:backupMeta:v1']) assert.equal(K.classifyKey(k), 'exclude', k);
   assert.deepEqual(K.EXCLUDED_STORES.map((s) => s.indexedDB), ['shopsmartr-keys']);
   assert.match(read('src/prices.js'), /const DB = 'shopsmartr-keys'/, 'derived keys live in that IndexedDB only');
 });

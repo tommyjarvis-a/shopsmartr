@@ -41,8 +41,8 @@ const items = [
 ];
 const list = JSON.stringify({ version: 1, items, stores: ['wegmans-90'] });
 let fav = F.emptyFavorites();
-fav = F.addFavorite(fav, { name: LONG_MILK, qty: 2, unit: '', notes: '' }, 'f-milk');
-fav = F.addFavorite(fav, { name: 'Eggs', qty: null, unit: '', notes: '' }, 'f-eggs');
+fav = F.addFavorite(fav, { name: LONG_MILK, qty: 2, unit: '', notes: '', storeId: 'wegmans-90' }, 'f-milk');
+fav = F.addFavorite(fav, { name: 'Eggs', qty: null, unit: '', notes: '', storeId: 'wegmans-90' }, 'f-eggs');
 fav = F.addFavorite(fav, { name: LONG_OIL, qty: 1, unit: 'bottle', notes: 'green tin' }, 'f-oil');
 fav = F.createMeal(fav, 'Taco night', [{ name: 'Corn tortillas, white, 30 count family pack from the bakery aisle', qty: 1 }, { name: 'Limes', qty: 3 }], { id: 'm-taco' });
 const favs = F.serializeFavorites(fav);
@@ -50,4 +50,11 @@ const st = memoryStorage();
 I.saveUserRecipes([I.makeUserRecipe({ title: 'Simple Air Fryer Chicken', url: 'https://www.example-recipes.com/chicken', image: '', lines: ['2.5 lbs bone-in chicken thighs, skin on, patted very dry with paper towels', '1 tablespoon olive oil', '1 teaspoon garlic salt', 'Eggs'], steps: ['Season the chicken.', 'Air fry 25 minutes.'] }, { id: 'u-shots001', now: new Date('2026-12-06T12:00:00Z') })], st);
 const seeds = { 'shopsmartr:v1': list, [F.FAVORITES_KEY]: favs, [I.USER_RECIPES_KEY]: st.getItem(I.USER_RECIPES_KEY) };
 return { URL_, PASS, seeds, LONG_MILK, LONG_OIL, items, SITE };
+}
+
+/** Serves the repo's real (encrypted) recipe feed files to a page, so the Recipes root shows its Browse banner (still locked). */
+export async function routeRecipeFeed(page) {
+  for (const f of ['recipes.json', 'recipes.enc']) {
+    await page.route(`**/data/${f}`, (r) => r.fulfill({ status: 200, contentType: f.endsWith('.json') ? 'application/json' : 'application/octet-stream', body: readFileSync(join(REPO, 'data', f)) }));
+  }
 }

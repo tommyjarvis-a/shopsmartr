@@ -1065,7 +1065,7 @@ body[data-screen="recipes"] .screen-recipes { display: block; }
   /* L54 (v0.2.6): photo and info side by side only when the info column gets 20rem; otherwise the info wraps below
      (the column is narrow at 768-1000px with the nav, and at 1024-1350px with the recipe panel) */
   .rx-dtop { display: flex; flex-wrap: wrap; gap: var(--space-5); align-items: flex-start; }
-  .rx-dtop > .rx-hero { flex: 1 1 240px; max-width: 300px; }
+  .rx-dtop > .rx-herocol { flex: 1 1 240px; max-width: 300px; }
   .rx-dtop > .rx-dinfo { flex: 999 1 20rem; min-width: 0; }
   .rx-hero { height: auto; aspect-ratio: 4 / 3; border-radius: var(--radius-lg); overflow: hidden; }
   .rx-dinfo, .rx-dcols, .rx-cta, .rx-dtop ~ .rx-foot { padding-left: 0; padding-right: 0; }
@@ -1551,3 +1551,54 @@ body, .app { min-height: 100vh; min-height: 100dvh; }
 /* side links that line up with the details line (Stores "Hours & info", the list's "in recipe" badge) */
 .r2 > .info-link, .r2 > .in-rx { align-self: flex-end; margin-bottom: calc((var(--tap-min) - var(--r2-meta-lh)) / -2); }
 .r2 > .in-rx { margin-bottom: -4px; }
+
+/* ---- v0.4.5 Recipes root: three matching banners; Cook from my list is a row at the top of Browse ---- */
+.rx-choice.photo .strip .ph { display: grid; place-items: center; color: var(--color-text-faint); }
+.rx-choice.photo .strip .ph .icon { width: 32px; height: 32px; }
+.rx-sub-row { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 56px; padding: var(--space-2) var(--space-4); margin: var(--space-3) 0 var(--space-2); text-align: left; border-radius: var(--radius-lg); border: 1px solid var(--color-border); background: var(--color-surface-2); color: var(--color-text); text-decoration: none; }
+.rx-sub-row .ico { width: 40px; height: 40px; border-radius: var(--radius-pill); background: var(--color-primary-soft); color: var(--color-primary-text); display: grid; place-items: center; flex: none; }
+.rx-sub-row .t { flex: 1; min-width: 0; font-weight: var(--fw-semibold); }
+.rx-sub-row .t small { display: block; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--color-text-muted); font-weight: var(--fw-regular); }
+.rx-sub-row > .icon:last-child { color: var(--color-primary-text); flex: none; }
+.rx-sub-row:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+
+/* ---- v0.4.5 banner fix: one shared layout; the photo strip is a fixed-height image area that clips its photos (they used to
+   grow the grid row and spill under the text), and the text block below it grows with the text size, never clipped ---- */
+.rx-choice.photo { display: grid; grid-template-columns: minmax(0, 1fr) 24px; grid-template-rows: auto auto; align-items: start; align-content: start; min-height: 0; height: auto; overflow: hidden; }
+.rx-choice.photo .strip { grid-column: 1 / -1; grid-row: 1; height: 92px; min-height: 92px; max-height: 92px; grid-template-rows: minmax(0, 1fr); overflow: hidden; position: relative; }
+.rx-choice.photo .strip .ph { position: relative; height: auto; min-height: 0; min-width: 0; overflow: hidden; align-self: stretch; }
+.rx-choice.photo .strip .ph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.rx-choice.photo .strip .ph .ph-none { position: absolute; inset: 0; }
+.rx-choice.photo .txt { grid-column: 1; grid-row: 2; padding: var(--space-3) 0 var(--space-4) var(--space-4); min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rx-choice.photo .go { grid-column: 2; grid-row: 2; align-self: center; padding-right: var(--space-4); }
+.rx-choice.photo .ttl { line-height: 1.25; overflow-wrap: anywhere; }
+.rx-choice.photo .d { line-height: 1.35; margin-top: 0; overflow-wrap: anywhere; }
+
+/* ---- v0.4.5: Settings and Backup & restore sheets (the menu rows moved here) ---- */
+.set-menu { display: grid; gap: 2px; margin: var(--space-2) 0; }
+.set-menu .mi { display: flex; width: 100%; align-items: center; gap: var(--space-3); min-height: var(--tap-min); padding: 0 var(--space-3); border-radius: var(--radius-sm); font-weight: var(--fw-medium); text-align: left; background: none; color: var(--color-text); }
+.set-menu .mi:hover, .set-menu .mi:focus-visible { background: var(--color-surface-2); }
+.set-menu .mi .sub { margin-left: auto; font-size: var(--fs-xs); color: var(--color-text-faint); font-weight: var(--fw-regular); white-space: nowrap; }
+.set-menu .mi .ai-mini { width: 22px; height: 22px; border-radius: 6px; flex: none; display: block; box-shadow: 0 0 0 1px var(--color-border); }
+.set-menu .mi .sw-mini { width: 20px; height: 20px; border-radius: 6px; flex: none; position: relative; background: var(--color-surface-2); border: 1px solid var(--color-border-strong); overflow: hidden; }
+.set-menu .mi .sw-mini::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--color-primary-strong); }
+.set-menu .set-check { cursor: pointer; }
+.set-menu .set-check .cbx-wrap { margin: 0; }
+.bk-actions { display: grid; gap: var(--space-2); margin: var(--space-4) 0; }
+#backup-sheet .store-status { display: flex; gap: var(--space-3); align-items: flex-start; font-size: var(--fs-xs); line-height: var(--lh-xs); color: var(--color-text-faint); }
+#backup-sheet .store-status .ico { color: var(--color-primary); margin-top: 1px; flex: none; }
+#backup-sheet .store-status b { display: block; color: var(--color-text-muted); font-weight: var(--fw-semibold); }
+#backup-sheet .store-status.warn .ico, #backup-sheet .store-status.warn b { color: var(--color-danger); }
+#backup-sheet .store-status .block { display: block; }
+.menu .love[hidden] { display: none; }
+
+/* v0.4.5: your own recipe photo (Add / Change / Remove) under the detail header */
+.rx-herocol { min-width: 0; }
+.rx-photobar { padding: var(--space-2) var(--space-4) 0; display: grid; gap: var(--space-1); }
+.rx-photobtns { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.rx-photobtns .btn { min-height: var(--tap-min); }
+.rx-photo-status { margin: 0; font-size: var(--fs-small, 0.875rem); }
+.rx-photo-status:empty { display: none; }
+@media (min-width: 768px) { .rx-photobar { padding-left: 0; padding-right: 0; } }
+.bk-size { margin: var(--space-2) 0 0; font-size: var(--fs-small, 0.875rem); }
+.bk-size:empty { display: none; }

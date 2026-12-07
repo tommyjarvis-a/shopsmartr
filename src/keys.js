@@ -10,6 +10,9 @@ import { APP_ICON_KEY, cleanAppIcon } from './appicon.js';
 import { cleanSwaps, HOUSEHOLD_KEY, RX_SORT_KEY, RX_SWAPS_KEY, RX_STORE_KEY, RX_COOK_SORT_KEY } from './rx.js';
 import { cleanRxSort, cleanCookSort } from './recipes.js';
 import { USER_RECIPES_KEY } from './importer.js';
+import { APP_PREFS_KEY, cleanAppPrefs } from './appprefs.js';
+import { NOTES_KEY, cleanCycle } from './lovenotes.js';
+import { SCAN_HISTORY_KEY, cleanHistory } from './scan.js';
 
 const STORE_KEY_RE = /^[\w-]{1,40}:[\w-]{1,40}$/;
 const json = { read: (raw) => { try { return JSON.parse(raw); } catch { return undefined; } }, write: (v) => JSON.stringify(v) };
@@ -30,15 +33,20 @@ export const KEY_REGISTRY = [
   { key: RX_SWAPS_KEY, cls: 'backup', pref: 'rxSwaps', ...json, clean: (v) => { const c = cleanSwaps(v); return Object.keys(c).length ? c : undefined; }, what: 'ingredient swaps on recipes' },
   { key: 'shopsmartr:listSort:v1', cls: 'settings', pref: 'listSort', ...json, clean: (v) => (v && typeof v === 'object' ? cleanSort(v) : undefined), what: 'List sort' },
   { key: HOUSEHOLD_KEY, cls: 'settings', pref: 'household', ...str, clean: (v) => { const n = Number(v); return Number.isInteger(n) && n >= 1 && n <= 24 ? n : undefined; }, what: 'household size' },
-  { key: APP_ICON_KEY, cls: 'settings', pref: 'appIcon', ...str, clean: (v) => (typeof v === 'string' && cleanAppIcon(v) === v ? v : undefined), what: 'app icon' },
+  { key: APP_ICON_KEY, cls: 'settings', pref: 'appIcon', ...str, clean: (v) => (typeof v === 'string' && cleanAppIcon(v) === v ? v : undefined), what: 'the chosen app icon' },
   { key: RX_STORE_KEY, cls: 'settings', pref: 'rxStore', ...str, clean: (v) => (typeof v === 'string' && STORE_KEY_RE.test(v) ? v : undefined), what: 'store recipes are priced at' },
   { key: RX_SORT_KEY, cls: 'settings', pref: 'rxSort', ...json, clean: (v) => (v && typeof v === 'object' ? cleanRxSort(v) : undefined), what: 'recipe sort' },
   { key: RX_COOK_SORT_KEY, cls: 'settings', pref: 'rxCookSort', ...json, clean: (v) => (v && typeof v === 'object' ? cleanCookSort(v) : undefined), what: 'Cook from my list sort' },
   { key: THEME_KEY, cls: 'settings', pref: 'theme', ...str, clean: (v) => (THEME_IDS.includes(v) ? v : undefined), what: 'theme' },
   { key: MODE_KEY, cls: 'settings', pref: 'mode', ...str, clean: (v) => (MODES.includes(v) ? v : undefined), what: 'Light / Dark / Auto' },
+  { key: APP_PREFS_KEY, cls: 'settings', pref: 'appPrefs', ...json, clean: (v) => { const c = cleanAppPrefs(v); return Object.keys(c).length ? c : undefined; }, what: "Steve's Wife? (love notes on/off) (v0.4.5)" },
+  { key: NOTES_KEY, cls: 'settings', pref: 'loveCycle', ...json, clean: (v) => cleanCycle(v) ?? undefined, what: 'love-note rotation (no repeats until every note was shown)' },
+  { key: SCAN_HISTORY_KEY, cls: 'settings', pref: 'scanHistory', ...json, clean: (v) => { const c = cleanHistory(v); return c.length ? c : undefined; }, what: 'recent verified barcode scans (GTINs and times only, no prices)' },
   { key: SPRITE_CACHE_KEY, cls: 'exclude', what: 'local copy of the theme\'s icon set (derived, refetched)' },
+  { prefix: 'shopsmartr:sync', cls: 'exclude', what: '0.5.0 sync: pairing secret, device keys and relay state. Never in a backup (re-pair on a new phone)' },
+  { prefix: 'shopsmartr:key', cls: 'exclude', what: 'any derived or secret key material (never in a backup)' },
+  { prefix: 'shopsmartr:pass', cls: 'exclude', what: 'a household passphrase, should one ever be stored (never in a backup)' },
   { key: 'shopsmartr:collapsed:v1', cls: 'exclude', what: 'collapsed store sections (screen state)' },
-  { key: 'shopsmartr:notes:v1', cls: 'exclude', what: 'love-note rotation' },
   { key: 'shopsmartr:backupMeta:v1', cls: 'exclude', what: 'last-saved bookkeeping for the save reminder' },
   { key: 'shopsmartr:mergedSaves:v1', cls: 'exclude', what: 'files this device already loaded' },
   { key: 'shopsmartr:v1.bak', cls: 'exclude', what: 'local copy of an unreadable list' },
@@ -50,10 +58,11 @@ export const KEY_REGISTRY = [
   { key: 'shopsmartr:beforeLoad:v1.bak', cls: 'exclude', what: 'local copy before Load › Replace' },
   { key: 'shopsmartr:beforeClear:v1.bak', cls: 'exclude', what: 'local copy before Clear checked items' },
   { key: 'shopsmartr:beforeSwitch:v1.bak', cls: 'exclude', what: 'local copy of the list before a Shop at store switch (v0.3.0)' },
-  { key: 'shopsmartr:scanHistory:v1', cls: 'exclude', what: 'recent verified barcode scans on this device (v0.4.2)' },
 ];
 /** Storage outside localStorage, always excluded: derived AES keys for the price and recipe feeds. */
 export const EXCLUDED_STORES = [{ indexedDB: 'shopsmartr-keys', what: 'derived feed keys (never the passphrase)' }];
+/** v0.4.5: IndexedDB that a full backup DOES carry (as base64 in the file's `photos` section): the user's own recipe photos. */
+export const BACKED_UP_STORES = [{ indexedDB: 'shopsmartr-photos', store: 'recipePhotos', section: 'photos', what: "the user's own recipe photos (JPEG blobs, no EXIF)" }];
 
 /** 'backup' | 'settings' | 'exclude' | null (unclassified). */
 export function classifyKey(k) {
