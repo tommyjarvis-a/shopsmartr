@@ -2,9 +2,9 @@
 
 All notable changes to Happy Wife Helper (formerly ShopSmartR; the repo keeps the shopsmartr name). This project is in **alpha**; data and UI may change.
 
-## [0.4.5-alpha] - 2026-12-06 (alpha)
+## [0.4.5-alpha] - 2026-12-07 (alpha)
 
-The recipe link box now reads the page (through a small link-reader Worker), and item rows on every tab use one two-line layout. No new controls; the saved list (`shopsmartr:v1`) and Save list / Restore are unchanged.
+The recipe link box now reads the page (through a small link-reader Worker), item rows on every tab share one two-line layout, Recipes is organized around My Recipes, and Backup & restore is one menu item. This is an alpha release. The saved list (`shopsmartr:v1`) is unchanged; settings and photos ride in their own stores and in the backup file.
 
 ### Added
 - **Import from link reads the page.** Paste a recipe link and tap Import from link: the app asks its link reader at `https://recipe-link-fetch.tommyjarvis.workers.dev` for the page, then reads it with the same importer as pasted text (JSON-LD first, sanitised; a page with no JSON-LD is read as text and keeps its `og:image` photo). Same "Reading the recipe…" state and status line as before. Clear messages for offline, unreachable, blocked, not-a-page, too large, slow and rate-limited links, each pointing to the Happy Wife bookmark or pasting the text. Only the link is sent (no cookies, no referrer, no #fragment, nothing from the list). Works the same in the home-screen app.
@@ -27,6 +27,12 @@ The recipe link box now reads the page (through a small link-reader Worker), and
 ### Fixed
 - **L75. The favorite-star fill itself now meets the 3:1 non-text contrast** on the row in every theme, light and dark. It uses a new `--color-fav-star` token: a deeper amber or gold per theme (the too-light `--color-sun` is left alone, because it is the Favorite swipe button's background). A darker stroke can stay, but the fill is what the contrast test scores (`test/v045-star.test.mjs`).
 - **L76. My Recipes no longer hides a different recipe that shares a path.** Deduping is still by id first, then by the normalised page address, but the address now keeps meaningful query parameters (sorted) and the path's case. Only the #fragment and known tracking parameters (`utm_*`, `fbclid`, `gclid`, `mc_cid`, `mc_eid` and similar) are dropped, so `recipe.php?id=1` and `?id=2` stay two cards, and two copies of the same page that differ only in a `utm_` tag or a #fragment still fold into one (the photo of the folded copy still moves to the card that is kept).
+
+### Notes
+- **L72, L73 and L74 are deferred Low follow-ups** and are accepted as Low for this release.
+  - **L72.** Opening an import link, or restoring a backup, still loads the recipe's photo at preview time, before Save. The photo host sees the device IP (and possibly cookies, where the browser allows them). No list data or Referer is sent.
+  - **L73.** A photo URL whose DNS name points at a private address can still pass the device-side host filter (for example `nip.io` or `localtest.me`). The request is https on port 443 only, so in practice TLS stops an HTTP exchange. The Worker's DNS-over-HTTPS check covers link fetches, not photos the device loads.
+  - **L74.** The Worker's Origin check is CORS, not authentication: a client can send the app's Origin and use the Worker as a public-HTML proxy, rate-limited at 20 requests/minute/IP. Private targets are still refused.
 
 ## [0.4.4-alpha] - 2026-12-06 (alpha)
 
