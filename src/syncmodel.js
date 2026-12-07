@@ -36,37 +36,18 @@ export function observe(clock, ts, now = Date.now()) {
   if (wall > clock.wall || (wall === clock.wall && p.count > clock.count)) { clock.wall = wall; clock.count = p.count; }
 }
 export const wallOf = (ts) => parseTs(ts)?.wall ?? 0;
-/** The wall clock observe() and merge both use: a stamp more than a day in the future is treated as now+1 day. */
-export const capWall = (wall, now = Date.now()) => Math.min(Number(wall) || 0, now + DAY);
 /**
- * Compare two HLC stamps. Walls are capped at now+1 day, the same cap observe() uses, then
- * count, then node. When the raw walls are more than half a day apart, one clock is skewed:
- * a later edit that observed the other stamp is capped and only ticks the count, so it can
- * sit behind the skewed wall. If this phone is nearer the ahead wall and the behind stamp
- * has the higher count (observe then tick), trust the count so that later edit wins here
- * too. Otherwise use the capped walls, so a first write from a fast clock (count reset to
- * 0, wall jumped) still beats an earlier stamp on the accurate phone.
- * Positive means `a` is newer.
+ * Pure total order on the raw HLC stamps: wall, then counter, then device id.
+ * No local clock and no `now`, so every phone ranks the same pair the same way.
+ * The +1 day cap stays in observe() only, when a remote stamp is folded into the local clock.
+ * Positive means `a` is newer. Malformed stamps sort before valid ones.
  */
-export function cmpTs(a, b, now = Date.now()) {
+export function cmpTs(a, b) {
   const pa = parseTs(a); const pb = parseTs(b);
   if (!pa && !pb) return 0;
   if (!pa) return -1;
   if (!pb) return 1;
-  const wa = capWall(pa.wall, now); const wb = capWall(pb.wall, now);
-  if (Math.abs(pa.wall - pb.wall) > DAY / 2) {
-    const higher = pa.wall >= pb.wall ? pa : pb;
-    const lower = pa.wall >= pb.wall ? pb : pa;
-    const nearerHigher = Math.abs(now - higher.wall) <= Math.abs(now - lower.wall);
-    // A later observe-then-tick sits at the other phone's cap (their now + 1 day), so it is
-    // less than 3 days behind a clock up to ~4 days fast. An original stamp from that phone
-    // is a full 3 days behind the 3-day-fast clock and must not win on count alone (it can
-    // carry a higher count from stamping several fields at once).
-    if (nearerHigher && lower.count > higher.count && now - lower.wall < 3 * DAY) {
-      return pa.count < pb.count ? -1 : 1;
-    }
-  }
-  if (wa !== wb) return wa < wb ? -1 : 1;
+  if (pa.wall !== pb.wall) return pa.wall < pb.wall ? -1 : 1;
   if (pa.count !== pb.count) return pa.count < pb.count ? -1 : 1;
   if (pa.node === pb.node) return 0;
   return pa.node < pb.node ? -1 : 1;
@@ -154,7 +135,7 @@ export function dropUnshown(doc, local, clock, now = Date.now()) {
  * across phones because the node id is part of the timestamp). Returns { rec, changed, ahead }:
  * changed = our view changed; ahead = we hold a field newer than theirs (so ours still needs to be sent).
  */
-export function mergeRecord(mine, theirs, now = Date.now()) {
+export function mergeRecord(mine, theirs) {
   if (!mine) return { rec: { k: theirs.k, id: theirs.id, f: { ...theirs.f }, rev: 0, seq: 0 }, changed: true, ahead: false };
   const f = { ...mine.f };
   let changed = false; let ahead = false;
@@ -162,7 +143,7 @@ export function mergeRecord(mine, theirs, now = Date.now()) {
   for (const field of keys) {
     const a = mine.f[field]; const b = theirs.f?.[field];
     if (!b) { ahead = true; continue; }
-    if (!a || cmpTs(b[1], a[1], now) > 0) { f[field] = b; changed = true; } else if (cmpTs(a[1], b[1], now) > 0) ahead = true;
+    if (!a || cmpTs(b[1], a[1]) > 0) { f[field] = b; changed = true; } else if (cmpTs(a[1], b[1]) > 0) ahead = true;
   }
   return { rec: { ...mine, f }, changed, ahead };
 }

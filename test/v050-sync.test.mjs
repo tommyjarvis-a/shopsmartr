@@ -121,7 +121,44 @@ test('merge: tombstones beat older edits, a later Undo brings a line back, an ed
   assert.deepEqual(M.compactTombstones(A.doc, 400 + 31 * 86400000), ['i:i2']);
 });
 
-test('L77: mergeRecord compares stamps with the same now+1 day cap as observe(), so a later edit still wins', () => {
+test('M14: cmpTs is a pure total order on raw stamps, independent of any local clock', () => {
+  const DAY = 86400000;
+  const base = 1_700_000_000_000;
+  const fmt = (wall, count, node) => `${wall.toString(36).padStart(10, '0')}.${count.toString(36).padStart(4, '0')}.${node}`;
+  const nodes = ['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb', 'cccccccccccccccc', '0123456789abcdef'];
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const stamp = () => fmt(base + Math.round((rnd() - 0.5) * 12 * DAY), Math.floor(rnd() * 6), nodes[Math.floor(rnd() * nodes.length)]);
+  const sign = (n) => (n < 0 ? -1 : n > 0 ? 1 : 0);
+  let asym = 0; let changedByNow = 0; let trans = 0;
+  const N = 200_000;
+  for (let i = 0; i < N; i += 1) {
+    const a = stamp(); const b = stamp();
+    const c = M.cmpTs(a, b);
+    if (sign(c) !== -sign(M.cmpTs(b, a))) asym += 1;
+    // Extra arguments are ignored: a simulated local clock cannot change the ranking.
+    const n1 = base + Math.round((rnd() - 0.5) * 8 * DAY);
+    const n2 = base + Math.round((rnd() - 0.5) * 8 * DAY);
+    if (sign(M.cmpTs(a, b, n1)) !== sign(M.cmpTs(a, b, n2))) changedByNow += 1;
+    if (i % 4 === 0) {
+      const d = stamp();
+      const ab = sign(c); const bd = sign(M.cmpTs(b, d)); const ad = sign(M.cmpTs(a, d));
+      if (ab <= 0 && bd <= 0 && ad > 0) trans += 1;
+      if (ab >= 0 && bd >= 0 && ad < 0) trans += 1;
+    }
+  }
+  assert.equal(asym, 0, `antisymmetric: ${asym} violations in ${N}`);
+  assert.equal(changedByNow, 0, `same ranking for two simulated local clocks: ${changedByNow} flips in ${N}`);
+  assert.equal(trans, 0, `transitive: ${trans} violations`);
+  // Raw order: wall, then counter, then device id. A higher count does not beat a higher wall.
+  const earlyHighCount = fmt(base, 9, nodes[1]);
+  const laterLowCount = fmt(base + 2 * DAY, 0, nodes[0]);
+  assert.ok(M.cmpTs(laterLowCount, earlyHighCount) > 0);
+  assert.equal(M.cmpTs(fmt(base, 1, nodes[0]), fmt(base, 1, nodes[0])), 0);
+  assert.ok(M.cmpTs(fmt(base, 1, nodes[0]), fmt(base, 1, nodes[1])) < 0, 'device id is the final tiebreak');
+});
+
+test('M14: the 12 h-slow-after-2 d-history skew case ranks the same on both phones and they agree', () => {
   const DAY = 86400000;
   const row = { id: 'i-d1', name: 'Dill', qty: 1, unit: '', notes: '', storeId: '', checked: false };
   const T0 = 1_000_000_000_000;
@@ -129,11 +166,11 @@ test('L77: mergeRecord compares stamps with the same now+1 day cap as observe(),
     for (const [, r] of from.doc) {
       for (const [, t] of Object.values(r.f)) M.observe(to.clock, t, now);
       const body = M.cleanRemote(M.bodyOf(r));
-      const { rec } = M.mergeRecord(to.doc.get(M.docKey(r.k, r.id)), body, now);
+      const { rec } = M.mergeRecord(to.doc.get(M.docKey(r.k, r.id)), body);
       to.doc.set(M.docKey(r.k, r.id), rec);
     }
   };
-  // E is 2 days slow. D writes, E sees it, E writes later (on its clock), both should keep E's note.
+  // Fresh pair, E 2 days slow: D writes, E sees it and writes later. With a raw stamp order the slow later edit can lose.
   const D = phoneModel('dddddddddddddddd'); const E = phoneModel('eeeeeeeeeeeeeeee');
   note(D, { items: [row] }, T0);
   pull(D, E, T0 - 2 * DAY);
@@ -143,45 +180,30 @@ test('L77: mergeRecord compares stamps with the same now+1 day cap as observe(),
   E.base = M.snapshot({ items: M.materialize(E.doc).items });
   const seen = M.materialize(E.doc).items[0];
   note(E, { items: [{ ...seen, notes: 'slow E after seeing D' }] }, T0 - 2 * DAY + 120_000);
+  const slowTs = E.doc.get('i:i-d1').f.notes[1];
+  const dTs = D.doc.get('i:i-d1').f.notes[1];
   pull(E, D, T0 + 180_000);
   pull(D, E, T0 - 2 * DAY + 180_000);
-  assert.equal(M.materialize(D.doc).items[0].notes, 'slow E after seeing D');
-  assert.equal(M.materialize(E.doc).items[0].notes, 'slow E after seeing D');
-
-  // B is 3 days fast. B writes qty 3, A sees it and then writes qty 5: A's later edit wins.
-  const A = phoneModel('aaaaaaaaaaaaaaaa'); const B = phoneModel('bbbbbbbbbbbbbbbb');
-  note(A, { items: [row] }, T0); pull(A, B, T0 + 3 * DAY);
-  B.base = M.snapshot({ items: [row] }); A.base = M.snapshot({ items: [row] });
-  note(B, { items: [{ ...row, qty: 3 }] }, T0 + 3 * DAY + 60_000);
-  pull(B, A, T0 + 120_000);
-  A.base = M.snapshot({ items: M.materialize(A.doc).items });
-  const after = M.materialize(A.doc).items[0];
-  assert.equal(after.qty, 3, 'A sees B\'s first write before editing');
-  note(A, { items: [{ ...after, qty: 5 }] }, T0 + 120_000);
-  pull(A, B, T0 + 3 * DAY + 180_000);
-  pull(B, A, T0 + 180_000);
-  assert.equal(M.materialize(A.doc).items[0].qty, 5, 'A\'s later qty wins despite B\'s clock being 3 days fast');
-  assert.equal(M.materialize(B.doc).items[0].qty, 5);
-});
-
-
-test('L77: cmpTs caps walls like observe and a later observe-then-tick still wins under skew', () => {
-  const DAY = 86400000;
-  const now = 1_700_000_000_000;
-  const fmt = (wall, count, node) => `${wall.toString(36).padStart(10, '0')}.${count.toString(36).padStart(4, '0')}.${node}`;
-  const A = 'aaaaaaaaaaaaaaaa';
-  const B = 'bbbbbbbbbbbbbbbb';
-  const orig = fmt(now, 3, A);
-  const fastFirst = fmt(now + 3 * DAY, 0, B);
-  assert.ok(M.cmpTs(fastFirst, orig, now) > 0, 'accurate phone takes the fast phone\'s first write');
-  assert.ok(M.cmpTs(fastFirst, orig, now + 3 * DAY) > 0, 'fast phone keeps its first write over the earlier stamp');
-  const later = fmt(now + DAY, 1, A);
-  assert.ok(M.cmpTs(later, fastFirst, now) > 0, 'accurate phone: later edit wins');
-  assert.ok(M.cmpTs(later, fastFirst, now + 3 * DAY) > 0, 'fast phone: later edit still wins (count after observe)');
-  const accurate = fmt(now, 0, A);
-  const slowLater = fmt(now - DAY, 1, B);
-  assert.ok(M.cmpTs(slowLater, accurate, now) > 0, 'accurate phone takes the slow phone\'s later edit');
-  assert.ok(M.cmpTs(slowLater, accurate, now - 2 * DAY) > 0, 'slow phone keeps its later edit');
+  const dNote = M.materialize(D.doc).items[0].notes;
+  const eNote = M.materialize(E.doc).items[0].notes;
+  assert.equal(dNote, eNote, '2-day-slow later edit: both phones agree');
+  // Then E's clock is only 12 h slow (history of the 2-day skew remains in its HLC).
+  note(D, { items: [{ ...M.materialize(D.doc).items[0], notes: 'D again' }] }, T0 + 240_000);
+  pull(D, E, T0 - 12 * 3600000 + 300_000);
+  E.base = M.snapshot({ items: M.materialize(E.doc).items });
+  const seen2 = M.materialize(E.doc).items[0];
+  note(E, { items: [{ ...seen2, notes: 'E 12h slow after seeing D' }] }, T0 - 12 * 3600000 + 300_000);
+  const e12 = E.doc.get('i:i-d1').f.notes[1];
+  const dAgain = D.doc.get('i:i-d1').f.notes[1];
+  const clocks = [T0, T0 - 2 * DAY, T0 - 12 * 3600000, T0 + 4 * DAY, T0 - 4 * DAY];
+  for (const n of clocks) {
+    assert.equal(Math.sign(M.cmpTs(e12, dAgain, n)), Math.sign(M.cmpTs(e12, dAgain)), `12 h-slow-after-2 d-history: ranking ignores local clock ${n}`);
+    assert.equal(Math.sign(M.cmpTs(slowTs, dTs, n)), Math.sign(M.cmpTs(slowTs, dTs)));
+  }
+  pull(E, D, T0 + 360_000);
+  pull(D, E, T0 - 12 * 3600000 + 360_000);
+  assert.equal(M.materialize(D.doc).items[0].notes, M.materialize(E.doc).items[0].notes, '12 h-slow-after-2 d-history: both phones agree');
+  assert.equal(M.materialize(D.doc).items[0].notes, 'E 12h slow after seeing D', 'within the +1 day observe cap, the later edit still wins');
 });
 
 test('merge: incoming records are validated; malformed fields and kinds are dropped', () => {
@@ -274,31 +296,56 @@ test('concurrent edits on two phones through the relay (compare-and-set conflict
   assert.equal(A.items[0].name, 'penne'); assert.equal(A.items[0].qty, 3); assert.equal(A.items[0].checked, true);
 });
 
-test('L77: through the relay, a 2-day-slow later edit and a 3-day-fast earlier edit resolve to the later edit', async () => {
+test('M14: two engines skewed ±4 days apply the same ops in different orders and end in the same state', async () => {
   const DAY = 86400000;
-  const relay = fakeRelay({ clock });
-  const D = phone(relay, 'D', { items: [item('i-d1', 'Dill')] });
-  const E = phone(relay, 'E', { skew: -2 * DAY });
-  const p = await D.sync.share(); await D.sync.syncNow(); await E.sync.join(p);
-  await D.sync.syncNow(); await E.sync.syncNow(); await D.sync.syncNow();
-  later(60_000); D.items = D.items.map((i) => ({ ...i, notes: 'D now' })); await D.sync.syncNow();
-  later(60_000); await E.sync.syncNow();
-  E.items = E.items.map((i) => ({ ...i, notes: 'slow E after seeing D' })); await E.sync.syncNow();
-  await D.sync.syncNow(); await E.sync.syncNow();
-  assert.equal(D.items[0].notes, 'slow E after seeing D');
-  assert.equal(E.items[0].notes, 'slow E after seeing D');
+  const fmt = (wall, count, node) => `${wall.toString(36).padStart(10, '0')}.${count.toString(36).padStart(4, '0')}.${node}`;
+  const base = 1_700_000_000_000;
+  // Same three field-writes, merged into two replicas in opposite orders.
+  const writes = [
+    { notes: 'a-fast', ts: fmt(base + 4 * DAY, 0, 'aaaaaaaaaaaaaaaa') },
+    { notes: 'b-slow-later', ts: fmt(base - 4 * DAY, 3, 'bbbbbbbbbbbbbbbb') },
+    { notes: 'a-fast-2', ts: fmt(base + 4 * DAY, 1, 'aaaaaaaaaaaaaaaa') },
+  ];
+  const rec = (w) => ({ k: 'i', id: 'i-x1', f: { notes: [w.notes, w.ts] } });
+  const fold = (order) => {
+    let cur = null;
+    for (const w of order) cur = M.mergeRecord(cur, rec(w)).rec;
+    return cur.f.notes[0];
+  };
+  const perms = [
+    [writes[0], writes[1], writes[2]],
+    [writes[2], writes[1], writes[0]],
+    [writes[1], writes[0], writes[2]],
+    [writes[1], writes[2], writes[0]],
+  ];
+  const results = perms.map(fold);
+  assert.ok(results.every((v) => v === results[0]), `merge order does not change the winner: ${results.join(', ')}`);
+  assert.equal(results[0], 'a-fast-2', 'the greatest raw stamp wins (fast clock), even if a slow later edit has a higher count');
 
-  const A = phone(relay, 'A2', { items: [item('i-a2', 'Basil')] });
-  const B = phone(relay, 'B2', { skew: 3 * DAY });
-  const p2 = await A.sync.share(); await A.sync.syncNow(); await B.sync.join(p2);
-  await A.sync.syncNow(); await B.sync.syncNow(); await A.sync.syncNow();
-  later(60_000); B.items = B.items.map((i) => ({ ...i, qty: 3 })); await B.sync.syncNow();
-  later(60_000); await A.sync.syncNow();
-  assert.equal(A.items[0].qty, 3, 'A sees B\'s first write before editing');
-  A.items = A.items.map((i) => ({ ...i, qty: 5 })); await A.sync.syncNow();
-  await B.sync.syncNow(); await A.sync.syncNow(); await B.sync.syncNow();
-  assert.equal(A.items[0].qty, 5);
-  assert.equal(B.items[0].qty, 5);
+  // Two delivery orders after both offline edits are queued.
+  const mk = async (first) => {
+    const relay = fakeRelay({ clock });
+    const A = phone(relay, 'A', { items: [item('i-x1', 'Thing', { notes: 'start' })], skew: 4 * DAY });
+    const B = phone(relay, 'B', { skew: -4 * DAY });
+    const pair = await A.sync.share(); await A.sync.syncNow(); await B.sync.join(pair);
+    await round(A, B);
+    relay.offline = true;
+    A.items = A.items.map((i) => (i.id === 'i-x1' ? { ...i, notes: 'from A +4d' } : i));
+    B.items = B.items.map((i) => (i.id === 'i-x1' ? { ...i, notes: 'from B -4d' } : i));
+    await A.sync.syncNow(); await B.sync.syncNow();
+    relay.offline = false;
+    const seq = first === 'A' ? [A, B, A, B] : [B, A, B, A];
+    for (const who of seq) await who.sync.syncNow();
+    return {
+      a: A.items.find((i) => i.id === 'i-x1')?.notes,
+      b: B.items.find((i) => i.id === 'i-x1')?.notes,
+    };
+  };
+  const aFirst = await mk('A');
+  const bFirst = await mk('B');
+  assert.equal(aFirst.a, aFirst.b, `A-first delivery: phones agree (${aFirst.a} / ${aFirst.b})`);
+  assert.equal(bFirst.a, bFirst.b, `B-first delivery: phones agree (${bFirst.a} / ${bFirst.b})`);
+  assert.equal(aFirst.a, bFirst.a, `delivery order does not change the result (${aFirst.a} / ${bFirst.a})`);
 });
 
 test('recipes: imported and typed recipes sync both ways, with edits, deletes (tombstones) and saved rows; photos never', async () => {
