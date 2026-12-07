@@ -1623,3 +1623,8 @@ body, .app { min-height: 100vh; min-height: 100dvh; }
 .share-show { justify-self: center; }
 .share-note { margin: 0; }
 .share-actions .btn { min-height: var(--tap-min); }
+
+/* v0.5.0 M13: passphrase prompt before pairing (a #pair link or Share list on a locked phone). */
+#pair-unlock-sheet[open] { display: grid; }
+#pair-unlock-sheet form { display: grid; gap: var(--space-4); }
+#pair-unlock-lead { margin: 0; color: var(--color-text-muted); }

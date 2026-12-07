@@ -33,6 +33,9 @@ List sync between two phones (Phase B), end-to-end encrypted, with no accounts. 
 
 ### Fixed
 - **Share list (and every other sheet) is fully opaque.** The open animation only slides the sheet up; it no longer fades `opacity` from 0, which let the list, Scan / Add item and the tab bar show through for 200 ms (and in a screenshot taken before the animation ended). The sheet surface is `var(--color-surface)` in every theme, light and dark, with the usual scrim behind it. The screenshot harness waits until the animation has finished (computed opacity 1, no running animation) before capturing a sheet.
+- **M13. Pairing always requires the household passphrase**, on every path: a `#pair` link, the Scan button, and ⋮ › Share list (and New QR code). If the phone is locked, the `#pair` hash is cleared from the address bar at once (`history.replaceState`) and held only in memory; a passphrase sheet appears, and the join confirm is shown only after a successful unlock. Cancel, Esc, Close, or a failed unlock (other than a typo) discards the held hash and leaves the phone unpaired. Share list does not generate or show a QR until prices are unlocked. The join confirm now focuses Cancel.
+- **L77. Last-write-wins uses the same +1 day clock cap as `observe()`.** A phone more than a day slow or fast no longer makes the later edit lose; 2 hour and 12 hour skew was already correct.
+- **L78. After the 90-day idle erase**, the same live Durable Object is treated as empty (404 `no_list` on read, and a new write can claim it) instead of answering 500 `server_error`.
 
 ### Notes
 - There is no staging Worker. After the Tester gate, the next deploy is production.

@@ -74,12 +74,14 @@ export class SyncList {
   constructor(ctx, env) {
     this.ctx = ctx; this.env = env;
     this.sql = ctx.storage.sql;
-    ctx.blockConcurrencyWhile(async () => {
-      this.sql.exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)');
-      this.sql.exec('CREATE TABLE IF NOT EXISTS recs (k TEXT PRIMARY KEY, rev INTEGER NOT NULL, seq INTEGER NOT NULL, ct TEXT NOT NULL, tomb INTEGER NOT NULL, at INTEGER NOT NULL, size INTEGER NOT NULL)');
-      this.sql.exec('CREATE INDEX IF NOT EXISTS recs_seq ON recs (seq)');
-      this.sql.exec('CREATE TABLE IF NOT EXISTS devs (d TEXT PRIMARY KEY, at INTEGER NOT NULL)');
-    });
+    ctx.blockConcurrencyWhile(() => this.ensureSchema());
+  }
+  /** Recreate empty tables if this live object was erased (idle 90 days) or is new. */
+  ensureSchema() {
+    this.sql.exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)');
+    this.sql.exec('CREATE TABLE IF NOT EXISTS recs (k TEXT PRIMARY KEY, rev INTEGER NOT NULL, seq INTEGER NOT NULL, ct TEXT NOT NULL, tomb INTEGER NOT NULL, at INTEGER NOT NULL, size INTEGER NOT NULL)');
+    this.sql.exec('CREATE INDEX IF NOT EXISTS recs_seq ON recs (seq)');
+    this.sql.exec('CREATE TABLE IF NOT EXISTS devs (d TEXT PRIMARY KEY, at INTEGER NOT NULL)');
   }
   meta(k) { const r = this.sql.exec('SELECT v FROM meta WHERE k = ?', k).toArray()[0]; return r ? r.v : null; }
   setMeta(k, v) { this.sql.exec('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, String(v)); }
@@ -130,6 +132,7 @@ export class SyncList {
     }
   }
   async route(request) {
+    this.ensureSchema();
     const now = Date.now();
     const url = new URL(request.url);
     if (request.method === 'GET') {
@@ -198,6 +201,7 @@ export class SyncList {
     throw new SyncError(405, 'method_not_allowed');
   }
   async alarm() {
+    this.ensureSchema();
     const last = Math.max(this.num('active'), this.num('created'));
     if (Date.now() - last >= n(this.env, 'IDLE_DAYS') * DAY - 60000) await this.ctx.storage.deleteAll();
     else await this.ctx.storage.setAlarm(last + n(this.env, 'IDLE_DAYS') * DAY);

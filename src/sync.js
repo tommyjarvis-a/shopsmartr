@@ -182,7 +182,7 @@ export function createSync({ origin, getLocal, applyLocal = () => {}, onStatus =
     if (await recordKey(await getKeys(), body.k, body.id) !== x.k) return false;   // a record filed under another key
     const dk = M.docKey(body.k, body.id);
     for (const [, t] of Object.values(body.f)) M.observe(meta.clock, t, now());
-    const { rec, ahead } = M.mergeRecord(doc.get(dk), body);
+    const { rec, ahead } = M.mergeRecord(doc.get(dk), body, now());
     rec.rev = x.rev; rec.seq = x.seq ?? rec.seq;
     doc.set(dk, rec); dirty.add(dk); rk.set(dk, x.k);
     if (ahead) outbox.add(dk);

@@ -9,6 +9,8 @@ import { existsSync, mkdtempSync, writeFileSync, readdirSync, readFileSync, stat
 import { tmpdir, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import * as SC from '../src/synccrypto.js';
+import { SyncList, SYNC_DEFAULTS } from '../worker/src/sync.js';
+import { DatabaseSync } from 'node:sqlite';
 import { createSync, memoryStore } from '../src/sync.js';
 import * as L from '../src/list.js';
 
@@ -174,4 +176,49 @@ test('two phones sync through the real relay; its storage holds ciphertext only 
   const blob = files.filter((f) => f.includes('/do/')).map((f) => readFileSync(f).toString('latin1')).join('\n');
   assert.ok(blob.length > 1000, 'found the Durable Object storage');
   for (const s of ['Pomegranate', 'molasses', 'Halloumi', 'Cortas', 'i-plain-1', 'i-plain-2', p.key, p.token, 'jar']) assert.ok(!blob.includes(s), `relay storage contains ${s.slice(0, 12)}`);
+});
+
+// L78: after the 90-day idle erase, the same live Durable Object must look empty (404 no_list), not 500.
+test('after the 90-day idle erase, the same live object answers 404 no_list and can be claimed again (L78)', async () => {
+  const db = new DatabaseSync(':memory:');
+  const ctx = {
+    storage: {
+      sql: {
+        exec(q, ...b) {
+          const st = db.prepare(q);
+          const rows = /^\s*(SELECT|PRAGMA)/i.test(q) ? st.all(...b) : (st.run(...b), []);
+          return { toArray: () => rows };
+        },
+      },
+      async setAlarm() {},
+      async deleteAll() {
+        for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()) db.exec(`DROP TABLE IF EXISTS "${name}"`);
+      },
+    },
+    blockConcurrencyWhile(fn) { return fn(); },
+  };
+  const env = { ALLOWED_ORIGIN: ORIGIN };
+  const list = new SyncList(ctx, env);
+  const p = SC.newPairing();
+  const hdr = { authorization: `Bearer ${p.token}`, 'x-sync-device': 'dev-idle', origin: ORIGIN };
+  const url = `https://recipe-link-fetch.tommyjarvis.workers.dev/sync/${p.listId}`;
+  const postOne = () => list.fetch(new Request(url, { method: 'POST', headers: { ...hdr, 'content-type': 'application/json' }, body: JSON.stringify({ recs: [{ k: SC.b64uEncode(SC.randomBytes(16)), base: 0, ct: 'Q'.repeat(60) }] }) }));
+  const getOne = () => list.fetch(new Request(url, { headers: hdr }));
+  const wrote = await postOne();
+  assert.equal(wrote.status, 200, 'first write claims the list');
+  // Idle 90 days: fire the alarm as the runtime would.
+  const now = Date.now();
+  // Force last activity 90 days ago.
+  list.setMeta('active', String(now - SYNC_DEFAULTS.IDLE_DAYS * 86400000));
+  list.setMeta('created', String(now - SYNC_DEFAULTS.IDLE_DAYS * 86400000));
+  await list.alarm();
+  const after = await getOne();
+  assert.notEqual(after.status, 500, 'the erased live object must not 500');
+  assert.equal(after.status, 404);
+  assert.equal((await after.json()).error, 'no_list');
+  const reclaim = await postOne();
+  assert.equal(reclaim.status, 200, 'a fresh write can claim the empty object again');
+  const got = await getOne();
+  assert.equal(got.status, 200);
+  assert.equal((await got.json()).recs.length, 1);
 });

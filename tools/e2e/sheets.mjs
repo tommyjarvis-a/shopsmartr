@@ -28,11 +28,17 @@ const openMenu = async (page) => {
 
 const unlock = async (page) => {
   await page.goto(`${URL_}#shop`);
-  if (await page.$('#unlock-pass')) {
-    await page.fill('#unlock-pass', PASS);
+  const pass = page.locator('#unlock-pass');
+  const open = page.locator('#shop-open:not([hidden])');
+  await Promise.race([
+    pass.waitFor({ state: 'visible', timeout: 30000 }),
+    open.waitFor({ state: 'visible', timeout: 30000 }),
+  ]).catch(() => {});
+  if (await pass.isVisible()) {
+    await pass.fill(PASS);
     await page.click('#unlock-btn');
-    await page.waitForSelector('#shop-open:not([hidden])', { timeout: 30000 });
   }
+  await open.waitFor({ state: 'visible', timeout: 30000 });
 };
 
 const check = async (page, sel, label) => {
@@ -74,6 +80,17 @@ async function runSuite(page, tag) {
   const seen = new Set();
   const mark = (sel) => { seen.add(sel); };
 
+  await page.goto(`${URL_}#list`);
+  await page.waitForSelector('#list-groups .row');
+
+  // Share list while locked: the pairing passphrase sheet
+  await openMenu(page);
+  await page.click('#export-menu [data-action="sharelist"]');
+  await check(page, '#pair-unlock-sheet', tag);
+  mark('#pair-unlock-sheet');
+  await closeTop(page);
+
+  await unlock(page);
   await page.goto(`${URL_}#list`);
   await page.waitForSelector('#list-groups .row');
 
@@ -226,7 +243,7 @@ async function runSuite(page, tag) {
 }
 
 const expected = [
-  '#share-sheet', '#backup-sheet', '#settings-sheet', '#theme-sheet', '#icon-sheet', '#household-sheet',
+  '#pair-unlock-sheet', '#share-sheet', '#backup-sheet', '#settings-sheet', '#theme-sheet', '#icon-sheet', '#household-sheet',
   '#about-sheet', '#item-sheet', '#confirm-dlg', '#rx-sheet', '#fav-sheet', '#meal-sheet',
   '#shop-sheet', '#scan-sheet', '#ads-sheet', '#load-sheet',
 ];

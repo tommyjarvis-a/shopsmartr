@@ -52,6 +52,14 @@ async function until(fn, what, ms = 25000) {
   for (;;) { try { if (await fn()) return true; } catch { /* page busy */ } if (Date.now() - t0 > ms) { ok(false, `timed out: ${what}`); return false; } await new Promise((r) => setTimeout(r, 250)); }
 }
 const closeToast = (ph) => ph.page.evaluate(() => { const t = document.getElementById('toast'); if (t) t.hidden = true; });
+const unlock = async (ph) => {
+  await ph.page.goto(`${URL_}#shop`);
+  if (await ph.page.$('#shop-open:not([hidden])')) return;
+  await ph.page.waitForSelector('#unlock-pass');
+  await ph.page.fill('#unlock-pass', PASS);
+  await ph.page.click('#unlock-btn');
+  await ph.page.waitForSelector('#shop-open:not([hidden])', { timeout: 30000 });
+};
 const openMenu = async (ph) => { await ph.page.click('[data-menu-toggle]:visible'); await ph.page.waitForSelector('#export-menu:not([hidden])'); };
 const addItem = async (ph, text) => {
   await ph.page.goto(`${URL_}#list`); await closeToast(ph);
@@ -68,6 +76,8 @@ const remove = async (ph, nm) => { const id = await rowId(ph, nm); await ph.page
 // ---------- phone A: Share list ----------
 const browserA = await chromium.launch({ ...CH, args: ['--no-sandbox'] });
 const A = await phone(browserA, seeds, 'A');
+await unlock(A);
+await A.page.goto(`${URL_}#list`); await A.page.waitForSelector('#list-groups .row');
 await openMenu(A);
 const rows = await A.page.$$eval('#export-menu .mi', (n) => n.filter((x) => x.offsetParent).map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
 ok(rows[3]?.startsWith('Share list'), `menu: Share list sits after the list actions (${rows.join(' | ')})`);

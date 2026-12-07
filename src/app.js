@@ -1389,6 +1389,8 @@ const PAGE = 50;
 const DEBOUNCE_MS = 150;
 let priceEnv = null;
 let feedAvailable = null;   // null = still checking, then true/false
+let pricesReadyResolve;
+const pricesReady = new Promise((r) => { pricesReadyResolve = r; });   // settles after the first unlock attempt (cached or locked)
 let feed = null;            // { catalog, index } while unlocked; only the key is cached, never the catalog
 let feedSet = null;         // v0.3.0: { env, stores, primaryKey, base } from the manifest (stores: [] for a single-store feed)
 let switching = false;      // a store switch is loading / running
@@ -2062,17 +2064,11 @@ async function initPrices() {
     UI.setStatus(el('unlock-status'), 'Unlocking…');
     const t0 = performance.now();
     try {
-      let res = await Prices.unlockWithPassphrase(priceEnv, input.value, undefined, undefined, timedDecode);
+      const res = await unlockWithPass(input.value);
       perf.unlockTotal = performance.now() - t0;
       input.value = '';
       UI.setStatus(el('unlock-status'), '');
-      // v0.3.0: the passphrase is now cached, so the store this device last used (if it isn't the primary file) opens too.
-      const want = SW.startKey(feedSet, loadShopStore());
-      if (want && want !== feedSet.primaryKey) res = (await openStartStore().catch(() => null)) ?? res;
-      UI.setStatus(el('list-status'), '');   // clears a stale "Unlock prices to switch"
-      showShop(res);
       perf.usable = performance.now() - t0;
-      rxApi?.retryCache();   // same household passphrase: the recipes open too
       el('shop-q').focus({ preventScroll: true });
     } catch (err) {
       input.value = '';
@@ -2091,18 +2087,31 @@ async function initPrices() {
   feedAvailable = Boolean(priceEnv);
   renderShopAt();   // v0.3.0: the manifest is read after the first paint, so show the Shop at chip now
   document.querySelectorAll('[data-needs-feed]').forEach((n) => { n.hidden = !feedAvailable; });
-  if (!feedAvailable) { route(); return; }
-  decoder = makeDecoder();
-  route();
-  const t0 = performance.now();
   try {
-    const res = await openStartStore();
-    if (res) { showShop(res); perf.usable = performance.now() - t0; perf.cached = true; rxApi?.render(); } else showShop(null);
-  } catch (err) {
-    console.warn(`price feed: ${feedProblem(err)}`);
-    showShop(null);
-    UI.setStatus(el('unlock-status'), unlockError(err), 'error');
-  }
+    if (!feedAvailable) { route(); return; }
+    decoder = makeDecoder();
+    route();
+    const t0 = performance.now();
+    try {
+      const res = await openStartStore();
+      if (res) { showShop(res); perf.usable = performance.now() - t0; perf.cached = true; rxApi?.render(); } else showShop(null);
+    } catch (err) {
+      console.warn(`price feed: ${feedProblem(err)}`);
+      showShop(null);
+      UI.setStatus(el('unlock-status'), unlockError(err), 'error');
+    }
+  } finally { pricesReadyResolve?.(); }
+}
+
+/** Unlock the price snapshot with a typed passphrase (Shop form and the pairing prompt). Throws on failure. */
+async function unlockWithPass(pass) {
+  let res = await Prices.unlockWithPassphrase(priceEnv, pass, undefined, undefined, timedDecode);
+  const want = SW.startKey(feedSet, loadShopStore());
+  if (want && want !== feedSet.primaryKey) res = (await openStartStore().catch(() => null)) ?? res;
+  UI.setStatus(el('list-status'), '');   // clears a stale "Unlock prices to switch"
+  showShop(res);
+  rxApi?.retryCache();   // same household passphrase: the recipes open too
+  return res;
 }
 
 // ---------- v0.5.0: Share list (list + recipe sync between phones) ----------
@@ -2116,7 +2125,8 @@ let shareOpener = null;
 let shareQrOpen = false;
 let shareQrDrawn = '';
 let pairBusy = false;
-let pendingPair = null;
+let heldPair = null;       // in-memory only (never localStorage / sessionStorage / IndexedDB)
+let unlockResolve = null;  // the open pairing-unlock sheet
 function syncKick() { if (!applyingRemote) sync?.kick(); }
 const syncLocal = () => ({ items: state.items, userRows: Imp.loadUserRecipes(), savedRows: favs.recipes ?? [] });
 /** The merged view from the other phone -> this phone's stores (only what differs; photos are moved, never sent). */
@@ -2193,10 +2203,80 @@ function renderShare() {
     }
   }
 }
+/** True once prices are unlocked. Waits for the first unlock attempt (cached key or still locked). */
+async function requireUnlock(kind) {
+  await pricesReady;
+  if (feed) return true;
+  if (!priceEnv) {
+    UI.toast(kind === 'share' ? 'A price snapshot is needed to share a list.' : 'A price snapshot is needed to sync with the other phone.');
+    return false;
+  }
+  return promptUnlock(kind);
+}
+/** A dedicated passphrase sheet (Cancel / Unlock). Cancel, Esc, Close or a failed unlock besides a typo discards nothing here — the caller does. */
+function promptUnlock(kind) {
+  const dlg = el('pair-unlock-sheet');
+  if (!dlg) return Promise.resolve(false);
+  el('pair-unlock-title').textContent = kind === 'share' ? 'Unlock prices to share your list' : 'Unlock prices to sync';
+  el('pair-unlock-lead').textContent = kind === 'share'
+    ? 'To share your list with another phone, unlock your household prices first.'
+    : 'To sync with the other phone, unlock your household prices first.';
+  const input = el('pair-unlock-pass');
+  const status = el('pair-unlock-status');
+  const btn = el('pair-unlock-btn');
+  input.value = '';
+  UI.setStatus(status, '');
+  if (dlg.open && unlockResolve) return new Promise((r) => { const prev = unlockResolve; unlockResolve = (ok) => { prev(ok); r(ok); }; });
+  return new Promise((resolve) => {
+    unlockResolve = (ok) => {
+      const r = resolve; unlockResolve = null; resolve = null;
+      if (dlg.open) dlg.close();
+      r?.(ok);
+    };
+    if (!dlg.open) dlg.showModal();
+    input.focus({ preventScroll: true });
+  });
+}
+function finishUnlockPrompt(ok) { unlockResolve?.(ok); }
+function bindPairUnlock() {
+  const dlg = el('pair-unlock-sheet');
+  if (!dlg) return;
+  const form = el('pair-unlock-form');
+  const input = el('pair-unlock-pass');
+  const status = el('pair-unlock-status');
+  const btn = el('pair-unlock-btn');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    btn.disabled = true;
+    UI.setStatus(status, 'Unlocking…');
+    try {
+      await unlockWithPass(input.value);
+      input.value = '';
+      UI.setStatus(status, '');
+      finishUnlockPrompt(true);
+    } catch (err) {
+      input.value = '';
+      input.focus({ preventScroll: true });
+      UI.setStatus(status, unlockError(err), 'error');
+      if (!(err instanceof Prices.WrongPassphraseError)) {
+        if (!(err instanceof Prices.FeedFormatError)) console.warn(`price feed: ${feedProblem(err)}`);
+        finishUnlockPrompt(false);   // a real failure: discard the held pairing
+      }
+    } finally { btn.disabled = false; }
+  });
+  const cancel = () => finishUnlockPrompt(false);
+  el('pair-unlock-cancel').addEventListener('click', cancel);
+  dlg.querySelector('[data-close]').addEventListener('click', cancel);
+  dlg.addEventListener('cancel', (e) => { e.preventDefault(); cancel(); });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) cancel(); });
+  dlg.addEventListener('close', () => { if (!dlg.open) finishUnlockPrompt(false); });
+}
+
 async function openShare(opener = null) {
   if (!sync) return;
   const dlg = el('share-sheet');
   if (dlg.open) return;
+  if (!(await requireUnlock('share'))) return;   // no QR, no new pairing, until prices are unlocked
   shareOpener = opener; shareQrOpen = false;
   await sync.share();
   dlg.showModal();
@@ -2204,6 +2284,7 @@ async function openShare(opener = null) {
   dlg.querySelector('[data-close]').focus({ preventScroll: true });
 }
 async function rekeyFlow() {
+  if (!(await requireUnlock('share'))) return;
   const v = await confirmDialog({
     title: 'Make a new QR code?',
     body: ['The other phone stops syncing until it scans the new code. Your list and recipes stay on both phones.', 'Use this if someone else saw the code, or when you replace a phone.'],
@@ -2234,11 +2315,15 @@ async function offerJoin(p) {
   if (!sync || pairBusy) return;
   pairBusy = true;
   try {
+    if (!(await requireUnlock('join'))) { heldPair = null; return; }
+    p = p || heldPair;
+    heldPair = null;
+    if (!p) return;
     const cur = sync.pairing();
     if (cur && cur.listId === p.listId && cur.key === p.key) { UI.toast('This phone already syncs with that list'); return; }
     const body = ['Your list and My Recipes on this phone are combined with the other phone\'s, and stay in sync from now on.', 'Photos you took stay on this phone.'];
     if (cur) body.push('This phone stops syncing with the list it shares now.');
-    const v = await confirmDialog({ title: 'Sync with the other phone?', body, actions: [{ label: 'Cancel', value: 'cancel', kind: 'secondary' }, { label: 'Sync', value: 'join', kind: 'primary' }], initial: 'join' });
+    const v = await confirmDialog({ title: 'Sync with the other phone?', body, actions: [{ label: 'Cancel', value: 'cancel', kind: 'secondary' }, { label: 'Sync', value: 'join', kind: 'primary' }], initial: 'cancel' });
     if (v !== 'join') return;
     await sync.join(p);
     shareQrDrawn = '';
@@ -2257,13 +2342,15 @@ function onScannedQr(text) {
 /** #pair=… in the address (the code opened as a link): the secret leaves the address bar and history at once. */
 function takePairHash() {
   const href = location.href;
-  history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+  history.replaceState(history.state, '', `${location.pathname}${location.search}`);   // always, even if still locked
   const p = SyncC.parsePairing(href, appUrls());
   route();
-  if (!p) return;
-  if (sync) offerJoin(p); else pendingPair = p;
+  if (!p) { heldPair = null; return; }
+  heldPair = p;   // memory only, until unlock succeeds or the user cancels
+  if (sync) offerJoin(p);
 }
 function bindShare() {
+  bindPairUnlock();
   const dlg = el('share-sheet');
   dlg.querySelector('[data-close]').addEventListener('click', () => dlg.close());
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
@@ -2281,7 +2368,7 @@ function initSync() {
   });
   Imp.onUserRecipesSaved(syncKick);
   sync.start(window);
-  if (pendingPair) { const p = pendingPair; pendingPair = null; sync.ready.then(() => offerJoin(p)); }
+  if (heldPair) sync.ready.then(() => { if (heldPair) offerJoin(heldPair); });
 }
 
 async function init() {

@@ -697,6 +697,27 @@
     </div>
   </dialog>
 
+  <dialog class="sheet sheet-dialog" id="pair-unlock-sheet" aria-labelledby="pair-unlock-title" aria-describedby="pair-unlock-lead">
+    <form id="pair-unlock-form" novalidate>
+      <div class="grab" aria-hidden="true"></div>
+      <div class="sheet-head">
+        <h2 id="pair-unlock-title">Unlock prices to continue</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+      <p id="pair-unlock-lead">To sync with the other phone, unlock your household prices first.</p>
+      <input type="text" name="username" value="ShopSmartR household" autocomplete="username" hidden>
+      <div class="field">
+        <label class="label" for="pair-unlock-pass">Household passphrase</label>
+        <input class="input" id="pair-unlock-pass" name="passphrase" type="password" autocomplete="current-password" required>
+      </div>
+      <p class="status" id="pair-unlock-status" role="status" aria-live="polite"></p>
+      <div class="dlg-actions">
+        <button type="button" class="btn btn-secondary" data-value="cancel" id="pair-unlock-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="pair-unlock-btn">Unlock</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog class="sheet sheet-dialog about-sheet" id="about-sheet" aria-labelledby="about-title">
     <div class="grab" aria-hidden="true"></div>
     <div class="sheet-head">

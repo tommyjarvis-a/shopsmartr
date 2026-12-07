@@ -121,6 +121,69 @@ test('merge: tombstones beat older edits, a later Undo brings a line back, an ed
   assert.deepEqual(M.compactTombstones(A.doc, 400 + 31 * 86400000), ['i:i2']);
 });
 
+test('L77: mergeRecord compares stamps with the same now+1 day cap as observe(), so a later edit still wins', () => {
+  const DAY = 86400000;
+  const row = { id: 'i-d1', name: 'Dill', qty: 1, unit: '', notes: '', storeId: '', checked: false };
+  const T0 = 1_000_000_000_000;
+  const pull = (from, to, now) => {
+    for (const [, r] of from.doc) {
+      for (const [, t] of Object.values(r.f)) M.observe(to.clock, t, now);
+      const body = M.cleanRemote(M.bodyOf(r));
+      const { rec } = M.mergeRecord(to.doc.get(M.docKey(r.k, r.id)), body, now);
+      to.doc.set(M.docKey(r.k, r.id), rec);
+    }
+  };
+  // E is 2 days slow. D writes, E sees it, E writes later (on its clock), both should keep E's note.
+  const D = phoneModel('dddddddddddddddd'); const E = phoneModel('eeeeeeeeeeeeeeee');
+  note(D, { items: [row] }, T0);
+  pull(D, E, T0 - 2 * DAY);
+  E.base = M.snapshot({ items: [row] });
+  note(D, { items: [{ ...row, notes: 'D now' }] }, T0 + 60_000);
+  pull(D, E, T0 - 2 * DAY + 120_000);
+  E.base = M.snapshot({ items: M.materialize(E.doc).items });
+  const seen = M.materialize(E.doc).items[0];
+  note(E, { items: [{ ...seen, notes: 'slow E after seeing D' }] }, T0 - 2 * DAY + 120_000);
+  pull(E, D, T0 + 180_000);
+  pull(D, E, T0 - 2 * DAY + 180_000);
+  assert.equal(M.materialize(D.doc).items[0].notes, 'slow E after seeing D');
+  assert.equal(M.materialize(E.doc).items[0].notes, 'slow E after seeing D');
+
+  // B is 3 days fast. B writes qty 3, A sees it and then writes qty 5: A's later edit wins.
+  const A = phoneModel('aaaaaaaaaaaaaaaa'); const B = phoneModel('bbbbbbbbbbbbbbbb');
+  note(A, { items: [row] }, T0); pull(A, B, T0 + 3 * DAY);
+  B.base = M.snapshot({ items: [row] }); A.base = M.snapshot({ items: [row] });
+  note(B, { items: [{ ...row, qty: 3 }] }, T0 + 3 * DAY + 60_000);
+  pull(B, A, T0 + 120_000);
+  A.base = M.snapshot({ items: M.materialize(A.doc).items });
+  const after = M.materialize(A.doc).items[0];
+  assert.equal(after.qty, 3, 'A sees B\'s first write before editing');
+  note(A, { items: [{ ...after, qty: 5 }] }, T0 + 120_000);
+  pull(A, B, T0 + 3 * DAY + 180_000);
+  pull(B, A, T0 + 180_000);
+  assert.equal(M.materialize(A.doc).items[0].qty, 5, 'A\'s later qty wins despite B\'s clock being 3 days fast');
+  assert.equal(M.materialize(B.doc).items[0].qty, 5);
+});
+
+
+test('L77: cmpTs caps walls like observe and a later observe-then-tick still wins under skew', () => {
+  const DAY = 86400000;
+  const now = 1_700_000_000_000;
+  const fmt = (wall, count, node) => `${wall.toString(36).padStart(10, '0')}.${count.toString(36).padStart(4, '0')}.${node}`;
+  const A = 'aaaaaaaaaaaaaaaa';
+  const B = 'bbbbbbbbbbbbbbbb';
+  const orig = fmt(now, 3, A);
+  const fastFirst = fmt(now + 3 * DAY, 0, B);
+  assert.ok(M.cmpTs(fastFirst, orig, now) > 0, 'accurate phone takes the fast phone\'s first write');
+  assert.ok(M.cmpTs(fastFirst, orig, now + 3 * DAY) > 0, 'fast phone keeps its first write over the earlier stamp');
+  const later = fmt(now + DAY, 1, A);
+  assert.ok(M.cmpTs(later, fastFirst, now) > 0, 'accurate phone: later edit wins');
+  assert.ok(M.cmpTs(later, fastFirst, now + 3 * DAY) > 0, 'fast phone: later edit still wins (count after observe)');
+  const accurate = fmt(now, 0, A);
+  const slowLater = fmt(now - DAY, 1, B);
+  assert.ok(M.cmpTs(slowLater, accurate, now) > 0, 'accurate phone takes the slow phone\'s later edit');
+  assert.ok(M.cmpTs(slowLater, accurate, now - 2 * DAY) > 0, 'slow phone keeps its later edit');
+});
+
 test('merge: incoming records are validated; malformed fields and kinds are dropped', () => {
   assert.equal(M.cleanRemote(null), null);
   assert.equal(M.cleanRemote({ k: 'x', id: 'a', f: {} }), null);
@@ -136,9 +199,9 @@ const later = (ms = 1000) => { T += ms; };
 const clean = { item: (r) => ({ id: r.id, ...L.cleanItemInput(r), checked: Boolean(r.checked) }), user: (r) => Imp.cleanUserRecipe(r), saved: (r) => cleanSavedRecipe(r) };
 
 function phone(relay, name, seed = {}) {
-  const ph = { name, items: seed.items ?? [], userRows: seed.userRows ?? [], savedRows: seed.savedRows ?? [], moves: [], applied: 0, store: seed.store ?? memoryStore(), statuses: [] };
+  const ph = { name, items: seed.items ?? [], userRows: seed.userRows ?? [], savedRows: seed.savedRows ?? [], moves: [], applied: 0, store: seed.store ?? memoryStore(), statuses: [], skew: seed.skew ?? 0 };
   ph.sync = createSync({
-    origin: ORIGIN, store: ph.store, fetchFn: relay.fetch, now: clock, clean, converge: convergeImports, twins: twinMoves,
+    origin: ORIGIN, store: ph.store, fetchFn: relay.fetch, now: () => T + ph.skew, clean, converge: convergeImports, twins: twinMoves,
     getLocal: () => ({ items: ph.items, userRows: ph.userRows, savedRows: ph.savedRows }),
     applyLocal: (v) => { ph.applied += 1; ph.items = v.items; ph.userRows = v.userRows; ph.savedRows = v.savedRows; ph.moves.push(...v.moves); },
     onStatus: (s) => ph.statuses.push(s),
@@ -209,6 +272,33 @@ test('concurrent edits on two phones through the relay (compare-and-set conflict
   await round(A, B);
   assert.deepEqual(A.items, B.items);
   assert.equal(A.items[0].name, 'penne'); assert.equal(A.items[0].qty, 3); assert.equal(A.items[0].checked, true);
+});
+
+test('L77: through the relay, a 2-day-slow later edit and a 3-day-fast earlier edit resolve to the later edit', async () => {
+  const DAY = 86400000;
+  const relay = fakeRelay({ clock });
+  const D = phone(relay, 'D', { items: [item('i-d1', 'Dill')] });
+  const E = phone(relay, 'E', { skew: -2 * DAY });
+  const p = await D.sync.share(); await D.sync.syncNow(); await E.sync.join(p);
+  await D.sync.syncNow(); await E.sync.syncNow(); await D.sync.syncNow();
+  later(60_000); D.items = D.items.map((i) => ({ ...i, notes: 'D now' })); await D.sync.syncNow();
+  later(60_000); await E.sync.syncNow();
+  E.items = E.items.map((i) => ({ ...i, notes: 'slow E after seeing D' })); await E.sync.syncNow();
+  await D.sync.syncNow(); await E.sync.syncNow();
+  assert.equal(D.items[0].notes, 'slow E after seeing D');
+  assert.equal(E.items[0].notes, 'slow E after seeing D');
+
+  const A = phone(relay, 'A2', { items: [item('i-a2', 'Basil')] });
+  const B = phone(relay, 'B2', { skew: 3 * DAY });
+  const p2 = await A.sync.share(); await A.sync.syncNow(); await B.sync.join(p2);
+  await A.sync.syncNow(); await B.sync.syncNow(); await A.sync.syncNow();
+  later(60_000); B.items = B.items.map((i) => ({ ...i, qty: 3 })); await B.sync.syncNow();
+  later(60_000); await A.sync.syncNow();
+  assert.equal(A.items[0].qty, 3, 'A sees B\'s first write before editing');
+  A.items = A.items.map((i) => ({ ...i, qty: 5 })); await A.sync.syncNow();
+  await B.sync.syncNow(); await A.sync.syncNow(); await B.sync.syncNow();
+  assert.equal(A.items[0].qty, 5);
+  assert.equal(B.items[0].qty, 5);
 });
 
 test('recipes: imported and typed recipes sync both ways, with edits, deletes (tombstones) and saved rows; photos never', async () => {
