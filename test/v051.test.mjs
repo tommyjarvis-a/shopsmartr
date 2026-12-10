@@ -16,10 +16,11 @@ const json = (f) => JSON.parse(read(f));
 const dir = json('data/stores.json');
 const byId = Object.fromEntries(dir.stores.map((s) => [s.id, s]));
 
-test('version 0.5.1-alpha in version.js, package.json and the CHANGELOG', () => {
-  assert.equal(VERSION, '0.5.1-alpha');
+test('version 0.5.1-alpha (or its 0.5.2 menu fix) in version.js, package.json and the CHANGELOG', () => {
+  assert.match(VERSION, /^0\.5\.[12]-alpha$/);
   assert.equal(json('package.json').version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.5\.1-alpha\] - 2026-12-10/);
+  assert.match(read('style.css'), /\.shopat-menu \.mi \{[^}]*height: auto; min-height: 48px/, '0.5.2: menu rows grow to fit a wrapped hint');
 });
 
 test('stores.json lists Wegmans Sheridan Dr. #83 with the address from wegmans.com; validate passes; the other stores are untouched', () => {

@@ -1429,7 +1429,7 @@ body, .app { min-height: 100vh; min-height: 100dvh; }
 .shopat-btn[aria-busy="true"] { opacity: .7; }
 .shopat-btn[aria-expanded="true"] { background: var(--color-primary-soft, var(--color-surface)); }
 .shopat-menu { width: 288px; }
-.shopat-menu .mi { justify-content: flex-start; width: 100%; text-align: left; }
+.shopat-menu .mi { justify-content: flex-start; width: 100%; text-align: left; height: auto; min-height: 48px; padding-block: 6px; }   /* v0.5.1: a pending store's hint wraps to a second line, so rows grow instead of overlapping */
 .shopat-menu .mi .tick { margin-left: auto; color: var(--color-primary-text); }
 .shopat-menu .mi:not([aria-checked="true"]) .tick { visibility: hidden; }
 .shopat-menu .mi[aria-checked="true"] { color: var(--color-primary-text); font-weight: var(--fw-semibold); }

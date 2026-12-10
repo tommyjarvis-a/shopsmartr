@@ -2,6 +2,11 @@
 
 All notable changes to Happy Wife Helper (formerly ShopSmartR; the repo keeps the shopsmartr name). This project is in **alpha**; data and UI may change.
 
+## [0.5.2-alpha] - 2026-12-10 (alpha)
+
+### Fixed
+- The "Shop at" menu rows grow to fit a hint that wraps. In 0.5.1-alpha a fixed 48 px row let Sheridan Dr.'s two-line hint ("5275 Sheridan Drive, Williamsville · prices coming soon") overlap its neighbours on a phone. CSS only.
+
 ## [0.5.1-alpha] - 2026-12-10 (alpha)
 
 A fourth Wegmans store: **Sheridan Dr. (#83)**, 5275 Sheridan Drive, Williamsville NY 14221 (in the town of Amherst). Number and address come from Wegmans' own store directory (https://www.wegmans.com/api/stores, store page https://www.wegmans.com/stores/sheridan-dr-ny). No saved list, backup or sync format changes.
