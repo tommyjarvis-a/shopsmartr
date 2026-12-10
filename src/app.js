@@ -1427,7 +1427,7 @@ function showShop(result) {
   // v0.3.0: with several store files the picker lists every store of the manifest; each switch loads that store's file.
   const offered = SW.offeredStores(feedSet, data.byId);
   el('shop-store').replaceChildren(...(offered.length
-    ? offered.map((o) => new Option(`${C.storeLabel({ chain: o.key.split(':')[0], storeId: o.key.split(':')[1] })} · ${o.name}`, o.key))
+    ? offered.map((o) => { const op = new Option(`${C.storeLabel({ chain: o.key.split(':')[0], storeId: o.key.split(':')[1] })} · ${o.name}${o.pending ? ` (${SW.PENDING_HINT})` : ''}`, o.key); op.disabled = o.pending; return op; })
     : stores.map((st) => new Option(storeOptionLabel(st), st.key))));
   el('shop-store').value = shop.store;
   renderShopAt();
@@ -1717,8 +1717,10 @@ function unlockError(err) {
 
 
 // ---------- v0.3.0: several stores, "Shop at" ----------
+class PendingStoreError extends Error { constructor(key) { super('Prices for ' + key + ' are not published yet'); this.name = 'PendingStoreError'; } }
 /** Opens one store's file from the key cache (no prompt). Returns { catalog, index } or null when a passphrase is needed. */
 async function openStoreFeed(key) {
+  if (feedSet?.stores?.find((s) => s.key === key)?.pending) throw new PendingStoreError(key);   // v0.5.1: nothing to fetch yet
   const env = !key || key === feedSet?.primaryKey ? priceEnv : await Prices.loadStoreEnvelope(feedSet, key);
   if (!env) throw new Error(`The price file for ${key} is missing`);
   return Prices.unlockWithCache(env, undefined, undefined, timedDecode, Prices.slotFor(feedSet, key));
@@ -1817,7 +1819,7 @@ async function switchToStore(key) {
     let res = null;
     try { res = await openStoreFeed(key); } catch (err) {
       console.warn(`store switch: ${err?.message || err}`);
-      UI.toast(`Couldn't open the prices for ${SW.storeName(key, data.byId)}. Your list is unchanged.`);
+      UI.toast(err instanceof PendingStoreError ? SW.pendingText(SW.storeName(key, data.byId)) : `Couldn't open the prices for ${SW.storeName(key, data.byId)}. Your list is unchanged.`);
       return false;
     }
     if (!res) { blockedSwitch(); return false; }

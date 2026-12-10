@@ -1,6 +1,6 @@
 {
  "schema": "shopsmartr.stores/1",
- "asOf": "2026-12-02",
+ "asOf": "2026-12-10",
  "region": "Western New York (Erie, Niagara, Chautauqua, Cattaraugus, Allegany, Genesee, Orleans and Wyoming counties); plus two Rochester-area Wegmans in the price feed (Fairport Rd. #4 and Monroe Ave. #25)",
  "chains": {
   "tops": {
@@ -41,7 +41,7 @@
   }
  },
  "sources": {
-  "wegmans-store-list": "Wegmans public store list on wegmans.com (https://www.wegmans.com/api/stores and each store's page), read by hand on 2026-11-14 (Buffalo and Jamestown zones) and 2026-12-02 (Rochester zone: store #4, listed by Wegmans as \"Fairport\" at 851 Fairport Rd., and store #25, listed as \"Pittsford\" at 3195 Monroe Avenue).",
+  "wegmans-store-list": "Wegmans public store list on wegmans.com (https://www.wegmans.com/api/stores and each store's page), read by hand on 2026-11-14 (Buffalo and Jamestown zones) and 2026-12-02 (Rochester zone: store #4, listed by Wegmans as \"Fairport\" at 851 Fairport Rd., and store #25, listed as \"Pittsford\" at 3195 Monroe Avenue). Store #83 (Sheridan Dr., 5275 Sheridan Drive, Williamsville NY 14221, in the town of Amherst) was re-checked against /api/stores and https://www.wegmans.com/stores/sheridan-dr-ny on 2026-12-10 when it was added to the price feed.",
   "tops-locator-ny": "Tops official New York store locator page (topsmarkets.com/StoreLocator/State/?State=NY), read by hand on 2026-11-14.",
   "traderjoes-locations": "Trader Joe's official store pages on locations.traderjoes.com, read by hand on 2026-11-14.",
   "press-list-unverified": "Public local-news list of Western NY ALDI stores. Not verified against the official ALDI locator (an Instacart-run page this project does not read).",

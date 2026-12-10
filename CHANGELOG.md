@@ -2,6 +2,19 @@
 
 All notable changes to Happy Wife Helper (formerly ShopSmartR; the repo keeps the shopsmartr name). This project is in **alpha**; data and UI may change.
 
+## [0.5.1-alpha] - 2026-12-10 (alpha)
+
+A fourth Wegmans store: **Sheridan Dr. (#83)**, 5275 Sheridan Drive, Williamsville NY 14221 (in the town of Amherst). Number and address come from Wegmans' own store directory (https://www.wegmans.com/api/stores, store page https://www.wegmans.com/stores/sheridan-dr-ny). No saved list, backup or sync format changes.
+
+### Added
+- **Sheridan Dr. in the "Shop at" menu and the Shop tab's store picker**, next to Transit Rd., Fairport Rd. and Monroe Ave. It is listed in `data/stores.json` (already there as a store-directory entry) and in the price manifest.
+- **"Prices coming soon" until its first crawl.** Sheridan Dr.'s encrypted prices file does not exist yet (the crawl runs on Steven's Mac), so its manifest entry carries `"pending": true`. The app lists the store with its address and "prices coming soon", never requests a file for it, and tapping it shows "Sheridan Dr. prices aren't published yet. They arrive after the next price refresh. Your list is unchanged." In the Shop tab's picker the entry is greyed out. The first publish from the Mac replaces the entry with the real one and the store becomes switchable, with no app update needed.
+- **Aisles are per store, never borrowed.** A store's aisle and walk order come from its own file. Until Sheridan Dr.'s file arrives there are none; once it is published without walk-order data, lines show no aisle and sort by name, never another store's aisles.
+- **Tests.** `test/v051.test.mjs` (new) covers the version, the Amherst entry, the switcher listing four stores (published and pending), no request for a pending file, remembering the store, and graceful handling of a missing price file and of missing aisle data. `tools/e2e/smoke.mjs` (dev only) now has four stores plus a pending store and a published-without-aisles store.
+
+### Data repo
+- `shopsmartr-data` 0.6.1 adds store #83 to the crawl (see its CHANGELOG). No crawl was run for this release.
+
 ## [0.5.0-alpha] - 2026-12-07 (alpha)
 
 List sync between two phones (Phase B), end-to-end encrypted, with no accounts. This is an alpha release. The saved list (`shopsmartr:v1`), recipes and Favorites keep their formats; sync state lives in its own IndexedDB database (`shopsmartr-sync`), which backups never carry.

@@ -17,19 +17,24 @@ export function storeName(key, byId = {}) {
 /** "Wegmans Fairport Rd." -> "Fairport Rd." (for tight spots). */
 export const shortName = (name) => String(name).replace(/^Wegmans\s+/, '');
 
-/** The stores the "Shop at" menu offers: [{ key, name, short, hint }]; [] unless the manifest lists 2 or more. */
+export const PENDING_HINT = 'prices coming soon';
+/** Toast when a store's prices aren't published yet (v0.5.1: a new store before its first crawl). */
+export const pendingText = (name) => `${name} prices aren't published yet. They arrive after the next price refresh. Your list is unchanged.`;
+
+/** The stores the "Shop at" menu offers: [{ key, name, short, hint, pending }]; [] unless the manifest lists 2 or more. */
 export function offeredStores(set, byId = {}) {
   if (!set || !Array.isArray(set.stores) || set.stores.length < 2) return [];
   return set.stores.map((s) => {
     const d = byId[dirIdOf(s.key)];
     const name = storeName(s.key, byId);
-    return { key: s.key, name, short: shortName(name), hint: d ? [d.address, d.city].filter(Boolean).join(', ') : '' };
+    const where = d ? [d.address, d.city].filter(Boolean).join(', ') : '';
+    return { key: s.key, name, short: shortName(name), hint: s.pending ? [where, PENDING_HINT].filter(Boolean).join(' · ') : where, pending: s.pending === true };
   });
 }
 
 /** The store to open first: the one remembered on this device if the feed has it, else the primary file's store. */
 export function startKey(set, remembered) {
-  if (set?.stores?.some((s) => s.key === remembered)) return remembered;
+  if (set?.stores?.some((s) => s.key === remembered && !s.pending)) return remembered;
   return set?.primaryKey ?? '';
 }
 

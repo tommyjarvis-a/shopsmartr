@@ -117,10 +117,14 @@ writes the manifest in the same commit as `data/prices.enc`; it may add `dataSch
 
 **Several stores (v0.3.0).** The manifest may also carry `"stores": [{ "key": "wegmans:4", "file": "prices-4.enc", ... }]`.
 `data/prices.enc` is always the primary store (#90); each other store is its own encrypted file
-(`prices-4.enc`, `prices-25.enc`), same passphrase, same envelope. With 2 or more entries the list shows
+(`prices-4.enc`, `prices-25.enc`, `prices-83.enc`), same passphrase, same envelope. With 2 or more entries the list shows
 a "Shop at" switch that re-prices and re-aisles lines by SKU; without `stores` nothing changes. Only one
 store file is decrypted at a time. Each file's `stores[0].aisleOrder` (aisle name to walk-order position)
 comes from Wegmans' `/api/stores`.
+
+**A store listed before its first crawl (v0.5.1).** A manifest entry may carry `"pending": true` (and no file exists yet). The app lists that store in the
+"Shop at" menu and the Shop picker as "prices coming soon", never requests its file, and a tap shows "… prices aren't published yet". Store #83 (Sheridan Dr.)
+is listed this way until its first crawl is published; that publish replaces the entry. With no aisle data a store's lines show no aisle and sort by name.
 
 **Barcode scan (v0.4.0).** Items may carry `upcs` (GTIN-14 strings) and/or `upc`; the app reads `upcs` when it is a non-empty
 array, else `[upc]`. Scan (List, next to Add) uses the browser's `BarcodeDetector` where it reads EAN/UPC (Android Chrome) and

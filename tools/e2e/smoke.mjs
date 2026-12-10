@@ -1,5 +1,5 @@
 // Dev-only browser smoke test for the "Shop at" store switch (v0.3.0). NOT part of npm test and not part of the app.
-// Builds a scratch site with a FAKE three-store feed (build-site.mjs), serves it on localhost and drives it with
+// Builds a scratch site with a FAKE four-store feed (build-site.mjs), serves it on localhost and drives it with
 // Playwright + Chrome/Chromium. See README.md in this folder.
 //   E2E_PORT            port for the throwaway static server (default: any free port)
 //   E2E_CHROME          path to a Chrome/Chromium binary (default: Playwright's own Chromium)
@@ -31,7 +31,7 @@ let fails = 0;
 const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); if (!c) fails++; };
 const browser = await chromium.launch({ ...(process.env.E2E_CHROME ? { executablePath: process.env.E2E_CHROME } : {}), args: ['--no-sandbox'] });
 
-async function newPage({ single = false, seed = true, localStorage = {} } = {}) {
+async function newPage({ single = false, live83 = false, seed = true, localStorage = {} } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
   const page = await ctx.newPage();
   const errors = []; const reqs = [];
@@ -39,6 +39,7 @@ async function newPage({ single = false, seed = true, localStorage = {} } = {}) 
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('request', (r) => { if (r.url().includes('/data/')) reqs.push(new URL(r.url()).pathname.split('/').pop()); });
   if (single) await page.route('**/data/prices.json', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: readFileSync(join(SITE, 'data/prices-single.json')) }));
+  if (live83) await page.route('**/data/prices.json', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: readFileSync(join(SITE, 'data/prices-83live.json')) }));
   await page.addInitScript(([s, extra, doSeed]) => {
     if (doSeed && !localStorage.getItem('shopsmartr:v1') && !sessionStorage.getItem('seeded')) { localStorage.setItem('shopsmartr:v1', s); sessionStorage.setItem('seeded', '1'); }
     for (const [k, v] of Object.entries(extra)) if (!sessionStorage.getItem('x' + k)) { localStorage.setItem(k, v); sessionStorage.setItem('x' + k, '1'); }
@@ -57,16 +58,16 @@ const rowsText = async (page) => page.$$eval('#list-groups .row', (rs) => rs.map
   await page.waitForSelector('#shop-open:not([hidden])');
   const opts = await page.$$eval('#shop-store option', (o) => o.map((x) => x.value));
   ok(opts.length === 1 && opts[0] === 'wegmans:90', `A: Shop picker has just ${opts}`);
-  ok(!reqs.some((r) => r === 'prices-4.enc' || r === 'prices-25.enc'), 'A: never requests the new store files');
+  ok(!reqs.some((r) => r === 'prices-4.enc' || r === 'prices-25.enc' || r === 'prices-83.enc'), 'A: never requests the new store files');
   ok(errors.length === 0, `A: no console errors ${errors.join('|')}`);
   await ctx.close();
 }
 
-// ---------- B. three stores ----------
+// ---------- B. four stores (#83 Sheridan Dr. still pending: listed, no file requested) ----------
 {
   const { ctx, page, errors, reqs } = await newPage();
   await page.goto(URL_); await page.waitForSelector('#list-groups .row');
-  ok(!(await page.$eval('#shopat', (n) => n.hidden)), 'B: chip shown with a 3-store manifest');
+  ok(!(await page.$eval('#shopat', (n) => n.hidden)), 'B: chip shown with a 4-store manifest');
   ok((await page.textContent('#shopat-label')).trim() === 'Transit Rd.', 'B: chip says Transit Rd.');
   // locked: blocked
   await page.click('#shopat-btn');
@@ -79,7 +80,9 @@ const rowsText = async (page) => page.$$eval('#list-groups .row', (rs) => rs.map
   await page.goto(URL_ + '#shop'); await page.fill('#unlock-pass', PASS); await page.click('#unlock-btn');
   await page.waitForSelector('#shop-open:not([hidden])');
   const opts = await page.$$eval('#shop-store option', (o) => o.map((x) => x.value));
-  ok(opts.join() === 'wegmans:90,wegmans:4,wegmans:25', `B: Shop picker lists ${opts}`);
+  ok(opts.join() === 'wegmans:90,wegmans:4,wegmans:25,wegmans:83', `B: Shop picker lists ${opts}`);
+  const disabled83 = await page.$eval('#shop-store option[value="wegmans:83"]', (o) => [o.disabled, o.textContent]);
+  ok(disabled83[0] && /Sheridan Dr\./.test(disabled83[1]) && /prices coming soon/.test(disabled83[1]), `B: Shop picker shows Sheridan Dr. as coming soon (${disabled83[1]})`);
   await page.goto(URL_ + '#list'); await page.waitForSelector('#list-groups .row');
   await page.click('#sort-seg [data-sort="aisle"]');
   ok((await page.$$('#list-groups .aisle-head')).length > 0, 'B: aisle sub-headings with Aisle sort');
@@ -91,7 +94,17 @@ const rowsText = async (page) => page.$$eval('#list-groups .row', (rs) => rs.map
   await page.click('#shopat-btn');
   const items = await page.$$eval('#shopat-items .mi', (m) => m.map((x) => x.innerText.replace(/\s+/g, ' ').trim() + (x.getAttribute('aria-checked') === 'true' ? ' [x]' : '')));
   console.log('   menu:', JSON.stringify(items));
-  ok(items.length === 3 && items[0].endsWith('[x]'), 'B: menu lists 3 stores, current ticked');
+  ok(items.length === 4 && items[0].endsWith('[x]'), 'B: menu lists 4 stores, current ticked');
+  ok(/Sheridan Dr\./.test(items[3]) && /5275 Sheridan Drive, Williamsville/.test(items[3]) && /prices coming soon/.test(items[3]), 'B: 4th store is Sheridan Dr., with its address and "prices coming soon"');
+  // tapping the pending store: a clear toast, no file requested, nothing changes
+  const listBefore83 = await page.evaluate(() => localStorage.getItem('shopsmartr:v1'));
+  await page.click('#shopat-items [data-store-key="wegmans:83"]');
+  await page.waitForSelector('#toast:not([hidden])');
+  ok(/Sheridan Dr\. prices aren't published yet/.test(await page.textContent('#toast-text')), 'B: pending store -> "not published yet" toast');
+  ok(!reqs.includes('prices-83.enc'), 'B: the pending store file is never requested');
+  ok((await page.textContent('#shopat-label')).trim() === 'Transit Rd.' && (await page.evaluate(() => localStorage.getItem('shopsmartr:v1'))) === listBefore83, 'B: pending store -> still Transit Rd., list unchanged');
+  ok((await page.evaluate(() => localStorage.getItem('shopsmartr:shopStore:v1'))) !== 'wegmans:83', 'B: pending store is not remembered');
+  await page.click('#shopat-btn');
   await page.click('#shopat-items [data-store-key="wegmans:4"]');
   await page.waitForFunction(() => document.getElementById('shopat-label').textContent.trim() === 'Fairport Rd.');
   await page.waitForTimeout(300);
@@ -140,6 +153,33 @@ const rowsText = async (page) => page.$$eval('#list-groups .row', (rs) => rs.map
   const rows2 = await rowsText(page);
   ok(rows2.some((r) => /Brie wedge/.test(r) && /\$6\.49/.test(r) && !/Not sold/.test(r)), 'B: Brie priced again at Transit Rd.');
   ok(errors.length === 0, `B: no console errors ${errors.join('|')}`);
+  await ctx.close();
+}
+// ---------- D. #83 published but with no aisle data at all: the switch still works and shows no aisle ----------
+{
+  const { ctx, page, errors } = await newPage({ live83: true });
+  await page.goto(URL_ + '#shop'); await page.fill('#unlock-pass', PASS); await page.click('#unlock-btn');
+  await page.waitForSelector('#shop-open:not([hidden])');
+  const o83 = await page.$eval('#shop-store option[value="wegmans:83"]', (o) => o.disabled);
+  ok(o83 === false, 'D: published #83 is selectable in the Shop picker');
+  await page.goto(URL_ + '#list'); await page.waitForSelector('#list-groups .row');
+  await page.click('#shopat-btn'); await page.click('#shopat-items [data-store-key="wegmans:83"]');
+  await page.waitForFunction(() => document.getElementById('shopat-label').textContent.trim() === 'Sheridan Dr.');
+  await page.waitForTimeout(300);
+  const rows = await rowsText(page);
+  console.log('   rows @83:', JSON.stringify(rows));
+  ok(rows.some((r) => /Whole Milk/i.test(r) && /\$6\.38/.test(r)) && !rows.some((r) => /Dairy [0-9]/.test(r)), 'D: milk re-priced at #83 ($6.38) with no aisle (never another store aisle)');
+  ok(rows.some((r) => /Brie wedge/.test(r) && /Not sold at Wegmans Sheridan Dr\./.test(r)), 'D: Brie flagged "Not sold at Wegmans Sheridan Dr."');
+  const st = await page.evaluate(() => ({ shop: localStorage.getItem('shopsmartr:shopStore:v1'), rx: localStorage.getItem('shopsmartr:rxStore:v1'), list: JSON.parse(localStorage.getItem('shopsmartr:v1')) }));
+  ok(st.shop === 'wegmans:83' && st.rx === 'wegmans:83', 'D: switching saves #83 as the Shop and recipe store');
+  const milk = st.list.items.find((i) => i.id === 'i-milk');
+  ok(milk.priced.storeNo === '83' && !milk.priced.aisle && milk.priced.pos === undefined, 'D: saved line has #83 price, no aisle, no walk-order number');
+  await page.click('#sort-seg [data-sort="aisle"]');
+  ok((await rowsText(page)).length === 7, 'D: Aisle sort with no aisle data keeps all 7 lines');
+  await page.reload(); await page.waitForSelector('#list-groups .row');
+  await page.waitForFunction(() => document.getElementById('shopat-label').textContent.trim() === 'Sheridan Dr.');
+  ok(true, 'D: reload remembers Sheridan Dr.');
+  ok(errors.length === 0, `D: no console errors ${errors.join('|')}`);
   await ctx.close();
 }
 // ---------- C. phone width ----------

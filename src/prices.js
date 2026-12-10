@@ -135,7 +135,8 @@ export function cleanManifestStores(list) {
     if (!s || typeof s !== 'object' || typeof s.key !== 'string' || !STORE_KEY_RE.test(s.key) || seen.has(s.key)) continue;
     if (typeof s.file !== 'string' || !FILE_RE.test(s.file)) continue;
     seen.add(s.key);
-    out.push({ key: s.key, file: s.file, updated: typeof s.updated === 'string' ? s.updated : null, itemCount: Number.isInteger(s.itemCount) ? s.itemCount : null, complete: s.complete !== false });
+    // v0.5.1: `pending: true` = listed but its first crawl isn't published yet (no file to fetch; the switch menu says "prices coming soon").
+    out.push({ key: s.key, file: s.file, updated: typeof s.updated === 'string' ? s.updated : null, itemCount: Number.isInteger(s.itemCount) ? s.itemCount : null, complete: s.complete !== false, ...(s.pending === true ? { pending: true } : {}) });
   }
   return out;
 }
@@ -176,10 +177,10 @@ export async function loadFeedSet(fetchFn = globalThis.fetch, manifestUrl = MANI
   return { env, manifest, base, stores: manifest.stores, primaryKey: primary?.key ?? '' };
 }
 
-/** Another store's envelope (null when missing or malformed). */
+/** Another store's envelope (null when missing or malformed; a pending store has no file yet, so nothing is requested). */
 export const loadStoreEnvelope = (set, key, fetchFn = globalThis.fetch) => {
   const st = set?.stores.find((s) => s.key === key);
-  return st ? loadEnvelope(set.base + st.file, fetchFn) : Promise.resolve(null);
+  return st && !st.pending ? loadEnvelope(set.base + st.file, fetchFn) : Promise.resolve(null);
 };
 
 /** Key-cache slot for a store's file: the primary keeps the original "aes" slot, others get their own. */

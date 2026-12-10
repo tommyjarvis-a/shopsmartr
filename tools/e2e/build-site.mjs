@@ -1,4 +1,4 @@
-// Dev-only (not part of npm test, not part of the app). Builds a scratch copy of the app plus a FAKE three-store
+// Dev-only (not part of npm test, not part of the app). Builds a scratch copy of the app plus a FAKE four-store
 // encrypted price feed, for the browser smoke test (smoke.mjs). Only made-up items and a throwaway passphrase
 // generated for each run are used: no real feed, no real passphrase, nothing is written inside the repo.
 //   E2E_SITE   output folder (default: <os tmp>/shopsmartr-e2e/site; it is emptied first)
@@ -62,8 +62,15 @@ const mk = (store) => ({ schema: 'shopsmartr.prices/2', asOf: '2026-12-01T12:00:
 for (const [store, file] of [[90, 'prices.enc'], [4, 'prices-4.enc'], [25, 'prices-25.enc']]) {
   writeFileSync(`${SITE}/data/${file}`, JSON.stringify(await encryptV1(mk(store), PASS)));
 }
+// v0.5.1: #83 Sheridan Dr. A FAKE file with NO aisle data at all (no aisleOrder, no aisle on the rows: the state before its first
+// crawl's aisles are known). The default manifest lists #83 as pending (no file requested); prices-83live.json lists it as published.
+const mk83 = { schema: 'shopsmartr.prices/2', asOf: '2026-12-01T12:00:00Z', stores: [{ chain: 'wegmans', storeId: '83', name: 'Wegmans #83' }],
+  items: [['94427', 'Whole Milk', 3.19, 'Dairy', 'gallon'], ['92685', 'Bananas', 0.19, 'Produce', 'lb'], ['31111', 'Orange juice', 3.59, 'Dairy', '52 oz']]
+    .map(([sku, name, price, department, size]) => ({ chain: 'wegmans', storeId: '83', sku, name, price, department, size, unit: 'ea', unitPriceText: null, soldByWeight: false, onSale: false, category: CATEGORY[sku], ...codesFor(83, sku) })) };
+writeFileSync(`${SITE}/data/prices-83.enc`, JSON.stringify(await encryptV1(mk83, PASS)));
 const entry = (id, file) => ({ key: `wegmans:${id}`, storeId: String(id), file, updated: '2026-12-01T12:00Z', itemCount: 5, complete: true, envelope: 1 });
-writeFileSync(`${SITE}/data/prices.json`, JSON.stringify({ schema: 'shopsmartr.pricefeed/1', available: true, file: 'prices.enc', updated: '2026-12-01T12:00Z', dataSchema: 'shopsmartr.prices/2', envelope: 1, itemCount: 5, complete: true, stores: [entry(90, 'prices.enc'), entry(4, 'prices-4.enc'), entry(25, 'prices-25.enc')] }));
+writeFileSync(`${SITE}/data/prices.json`, JSON.stringify({ schema: 'shopsmartr.pricefeed/1', available: true, file: 'prices.enc', updated: '2026-12-01T12:00Z', dataSchema: 'shopsmartr.prices/2', envelope: 1, itemCount: 5, complete: true, stores: [entry(90, 'prices.enc'), entry(4, 'prices-4.enc'), entry(25, 'prices-25.enc'), { ...entry(83, 'prices-83.enc'), updated: null, itemCount: 0, complete: false, pending: true }] }));
+writeFileSync(`${SITE}/data/prices-83live.json`, JSON.stringify({ schema: 'shopsmartr.pricefeed/1', available: true, file: 'prices.enc', updated: '2026-12-01T12:00Z', dataSchema: 'shopsmartr.prices/2', envelope: 1, itemCount: 5, complete: true, stores: [entry(90, 'prices.enc'), entry(4, 'prices-4.enc'), entry(25, 'prices-25.enc'), entry(83, 'prices-83.enc')] }));
 writeFileSync(`${SITE}/data/prices-single.json`, JSON.stringify({ schema: 'shopsmartr.pricefeed/1', available: true, file: 'prices.enc', updated: '2026-12-01T12:00Z', dataSchema: 'shopsmartr.prices/2', envelope: 1, itemCount: 5, complete: true }));
 writeFileSync(`${SITE}/data/recipes.json`, JSON.stringify({ schema: 'shopsmartr.recipefeed/1', available: false }));
 return { site: SITE, pass: PASS };
