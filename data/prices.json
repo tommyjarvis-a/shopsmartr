@@ -2,7 +2,7 @@
  "schema": "shopsmartr.pricefeed/1",
  "available": true,
  "file": "prices.enc",
- "updated": "2026-12-10T23:53Z",
+ "updated": "2026-12-11T00:41Z",
  "dataSchema": "shopsmartr.prices/2",
  "envelope": 2,
  "itemCount": 33372,
@@ -12,7 +12,7 @@
    "key": "wegmans:90",
    "storeId": "90",
    "file": "prices.enc",
-   "updated": "2026-12-10T23:53Z",
+   "updated": "2026-12-11T00:41Z",
    "itemCount": 33372,
    "complete": true,
    "envelope": 2
@@ -21,7 +21,7 @@
    "key": "wegmans:4",
    "storeId": "4",
    "file": "prices-4.enc",
-   "updated": "2026-12-10T23:53Z",
+   "updated": "2026-12-11T00:41Z",
    "itemCount": 33623,
    "complete": true,
    "envelope": 2
@@ -30,17 +30,8 @@
    "key": "wegmans:25",
    "storeId": "25",
    "file": "prices-25.enc",
-   "updated": "2026-12-10T23:53Z",
+   "updated": "2026-12-11T00:41Z",
    "itemCount": 41404,
-   "complete": true,
-   "envelope": 2
-  },
-  {
-   "key": "wegmans:83",
-   "storeId": "83",
-   "file": "prices-83.enc",
-   "updated": "2026-12-10T23:53Z",
-   "itemCount": 39034,
    "complete": true,
    "envelope": 2
   },
@@ -48,11 +39,19 @@
    "key": "wegmans:80",
    "storeId": "80",
    "file": "prices-80.enc",
-   "updated": null,
-   "itemCount": 0,
-   "complete": false,
-   "envelope": 0,
-   "pending": true
+   "updated": "2026-12-11T00:41Z",
+   "itemCount": 37263,
+   "complete": true,
+   "envelope": 2
+  },
+  {
+   "key": "wegmans:83",
+   "storeId": "83",
+   "file": "prices-83.enc",
+   "updated": "2026-12-11T00:41Z",
+   "itemCount": 39034,
+   "complete": true,
+   "envelope": 2
   }
  ]
 }
