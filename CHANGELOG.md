@@ -2,6 +2,19 @@
 
 All notable changes to Happy Wife Helper (formerly ShopSmartR; the repo keeps the shopsmartr name). This project is in **alpha**; data and UI may change.
 
+## [0.5.3-alpha] - 2026-12-10 (alpha)
+
+A fifth Wegmans store: **Dick Rd. (#80)**, 651 Dick Road, Depew NY 14043, phone 716-685-8100. Number, name, address and phone come from Wegmans' own store directory (https://www.wegmans.com/api/stores, store page https://www.wegmans.com/stores/dick-rd-ny). No saved list, backup or sync format changes, and no app code changes: the pending-store handling added for Sheridan Dr. in 0.5.1 is reused.
+
+### Added
+- **Dick Rd. in the "Shop at" menu and the Shop tab's store picker**, listed in `data/stores.json` (already there as a store-directory entry) and in the price manifest.
+- **"Prices coming soon" until its first crawl.** Dick Rd.'s encrypted prices file does not exist yet, so its manifest entry carries `"pending": true`. The app lists it with its address and "prices coming soon", never requests a file for it, and tapping it says its prices aren't published yet, leaving the list unchanged. In the Shop tab's picker the entry is greyed out. The first publish from the Mac replaces the entry with the real one and the store becomes switchable, with no app update needed.
+- **Aisles are per store, never borrowed.** Dick Rd.'s aisle and walk order come only from its own file. Until that file arrives there are none; once it is published without walk-order data, lines show no aisle and sort by name, never another store's aisles.
+- **Tests.** `test/v053.test.mjs` (new): version, the Dick Rd. directory entry, the manifest listing five stores with #80 pending, the switcher listing five stores, no request for a pending file, remembered store, and graceful handling of a missing price file and missing aisle data. `tools/e2e/smoke.mjs` (dev only) adds a five-store phone-width check that the menu rows do not overlap.
+
+### Data repo
+- `shopsmartr-data` 0.6.3 adds store #80 to the crawl, last in the order. No crawl was run for this release.
+
 ## [0.5.2-alpha] - 2026-12-10 (alpha)
 
 ### Fixed

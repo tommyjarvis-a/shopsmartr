@@ -1,5 +1,5 @@
 // Dev-only browser smoke test for the "Shop at" store switch (v0.3.0). NOT part of npm test and not part of the app.
-// Builds a scratch site with a FAKE four-store feed (build-site.mjs), serves it on localhost and drives it with
+// Builds a scratch site with a FAKE five-store feed (build-site.mjs), serves it on localhost and drives it with
 // Playwright + Chrome/Chromium. See README.md in this folder.
 //   E2E_PORT            port for the throwaway static server (default: any free port)
 //   E2E_CHROME          path to a Chrome/Chromium binary (default: Playwright's own Chromium)
@@ -31,7 +31,7 @@ let fails = 0;
 const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); if (!c) fails++; };
 const browser = await chromium.launch({ ...(process.env.E2E_CHROME ? { executablePath: process.env.E2E_CHROME } : {}), args: ['--no-sandbox'] });
 
-async function newPage({ single = false, live83 = false, seed = true, localStorage = {} } = {}) {
+async function newPage({ single = false, live83 = false, man80 = '', seed = true, localStorage = {} } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 900 } });
   const page = await ctx.newPage();
   const errors = []; const reqs = [];
@@ -40,6 +40,7 @@ async function newPage({ single = false, live83 = false, seed = true, localStora
   page.on('request', (r) => { if (r.url().includes('/data/')) reqs.push(new URL(r.url()).pathname.split('/').pop()); });
   if (single) await page.route('**/data/prices.json', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: readFileSync(join(SITE, 'data/prices-single.json')) }));
   if (live83) await page.route('**/data/prices.json', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: readFileSync(join(SITE, 'data/prices-83live.json')) }));
+  if (man80) await page.route('**/data/prices.json', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: readFileSync(join(SITE, 'data/' + man80)) }));
   await page.addInitScript(([s, extra, doSeed]) => {
     if (doSeed && !localStorage.getItem('shopsmartr:v1') && !sessionStorage.getItem('seeded')) { localStorage.setItem('shopsmartr:v1', s); sessionStorage.setItem('seeded', '1'); }
     for (const [k, v] of Object.entries(extra)) if (!sessionStorage.getItem('x' + k)) { localStorage.setItem(k, v); sessionStorage.setItem('x' + k, '1'); }
@@ -58,7 +59,7 @@ const rowsText = async (page) => page.$$eval('#list-groups .row', (rs) => rs.map
   await page.waitForSelector('#shop-open:not([hidden])');
   const opts = await page.$$eval('#shop-store option', (o) => o.map((x) => x.value));
   ok(opts.length === 1 && opts[0] === 'wegmans:90', `A: Shop picker has just ${opts}`);
-  ok(!reqs.some((r) => r === 'prices-4.enc' || r === 'prices-25.enc' || r === 'prices-83.enc'), 'A: never requests the new store files');
+  ok(!reqs.some((r) => r === 'prices-4.enc' || r === 'prices-25.enc' || r === 'prices-83.enc' || r === 'prices-80.enc'), 'A: never requests the new store files');
   ok(errors.length === 0, `A: no console errors ${errors.join('|')}`);
   await ctx.close();
 }
@@ -180,6 +181,74 @@ const rowsText = async (page) => page.$$eval('#list-groups .row', (rs) => rs.map
   await page.waitForFunction(() => document.getElementById('shopat-label').textContent.trim() === 'Sheridan Dr.');
   ok(true, 'D: reload remembers Sheridan Dr.');
   ok(errors.length === 0, `D: no console errors ${errors.join('|')}`);
+  await ctx.close();
+}
+// ---------- E. five stores, #80 Dick Rd. pending (the real situation after 0.5.3), phone width: listed, no file requested, rows do not overlap ----------
+const rowsFit = async (page) => page.evaluate(() => {
+  const rs = [...document.querySelectorAll('#shopat-items .mi')].map((r) => r.getBoundingClientRect());
+  const menu = document.getElementById('shopat-menu').getBoundingClientRect();
+  let overlap = 0;
+  for (let i = 1; i < rs.length; i++) if (rs[i].top < rs[i - 1].bottom - 0.5) overlap++;
+  const inside = rs.every((r) => r.top >= menu.top - 0.5 && r.bottom <= menu.bottom + 0.5 && r.left >= menu.left - 0.5 && r.right <= menu.right + 0.5);
+  const onScreen = menu.top >= 0 && menu.bottom <= innerHeight && menu.left >= 0 && menu.right <= innerWidth;
+  return { n: rs.length, overlap, inside, onScreen, heights: rs.map((r) => Math.round(r.height)) };
+});
+{
+  const { ctx, page, errors, reqs } = await newPage({ man80: 'prices-80pending.json' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(URL_ + '#shop'); await page.fill('#unlock-pass', PASS); await page.click('#unlock-btn');
+  await page.waitForSelector('#shop-open:not([hidden])');
+  const opts = await page.$$eval('#shop-store option', (o) => o.map((x) => x.value));
+  ok(opts.join() === 'wegmans:90,wegmans:4,wegmans:25,wegmans:83,wegmans:80', `E: Shop picker lists ${opts}`);
+  const d80 = await page.$eval('#shop-store option[value="wegmans:80"]', (o) => [o.disabled, o.textContent]);
+  ok(d80[0] && /Dick Rd\./.test(d80[1]) && /prices coming soon/.test(d80[1]), `E: Shop picker shows Dick Rd. as coming soon (${d80[1]})`);
+  const d83 = await page.$eval('#shop-store option[value="wegmans:83"]', (o) => o.disabled);
+  ok(d83 === false, 'E: published Sheridan Dr. stays selectable');
+  await page.goto(URL_ + '#list'); await page.waitForSelector('#list-groups .row');
+  await page.click('#shopat-btn'); await page.waitForSelector('#shopat-menu:not([hidden])'); await page.waitForTimeout(300);
+  const items = await page.$$eval('#shopat-items .mi', (m) => m.map((x) => x.innerText.replace(/\s+/g, ' ').trim()));
+  console.log('   menu:', JSON.stringify(items));
+  ok(items.length === 5, 'E: menu lists 5 stores');
+  ok(/Dick Rd\./.test(items[4]) && /651 Dick Road, Depew/.test(items[4]) && /prices coming soon/.test(items[4]), 'E: 5th store is Dick Rd., with its address and "prices coming soon"');
+  const fit = await rowsFit(page);
+  console.log('   fit:', JSON.stringify(fit));
+  ok(fit.n === 5 && fit.overlap === 0 && fit.inside && fit.onScreen, 'E: phone menu rows do not overlap, stay inside the menu, and the menu is on screen');
+  const listBefore = await page.evaluate(() => localStorage.getItem('shopsmartr:v1'));
+  await page.click('#shopat-items [data-store-key="wegmans:80"]');
+  await page.waitForSelector('#toast:not([hidden])');
+  ok(/Dick Rd\. prices aren't published yet/.test(await page.textContent('#toast-text')), 'E: pending Dick Rd. -> "not published yet" toast');
+  ok(!reqs.includes('prices-80.enc'), 'E: the pending Dick Rd. file is never requested');
+  ok((await page.textContent('#shopat-label')).trim() === 'Transit Rd.' && (await page.evaluate(() => localStorage.getItem('shopsmartr:v1'))) === listBefore, 'E: still Transit Rd., list unchanged');
+  ok((await page.evaluate(() => localStorage.getItem('shopsmartr:shopStore:v1'))) !== 'wegmans:80', 'E: pending Dick Rd. is not remembered');
+  ok(errors.length === 0, `E: no console errors ${errors.join('|')}`);
+  await ctx.close();
+}
+// ---------- F. #80 published but with no aisle data: the switch works and shows no aisle ----------
+{
+  const { ctx, page, errors } = await newPage({ man80: 'prices-80live.json' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(URL_ + '#shop'); await page.fill('#unlock-pass', PASS); await page.click('#unlock-btn');
+  await page.waitForSelector('#shop-open:not([hidden])');
+  ok((await page.$eval('#shop-store option[value="wegmans:80"]', (o) => o.disabled)) === false, 'F: published #80 is selectable in the Shop picker');
+  await page.goto(URL_ + '#list'); await page.waitForSelector('#list-groups .row');
+  await page.click('#shopat-btn');
+  const fit = await rowsFit(page);
+  ok(fit.n === 5 && fit.overlap === 0 && fit.inside && fit.onScreen, 'F: phone menu rows do not overlap');
+  await page.click('#shopat-items [data-store-key="wegmans:80"]');
+  await page.waitForFunction(() => document.getElementById('shopat-label').textContent.trim() === 'Dick Rd.');
+  await page.waitForTimeout(300);
+  const rows = await rowsText(page);
+  console.log('   rows @80:', JSON.stringify(rows));
+  ok(rows.some((r) => /Whole Milk/i.test(r) && /\$6\.58/.test(r)) && !rows.some((r) => /Dairy [0-9]/.test(r)), 'F: milk re-priced at #80 ($6.58) with no aisle (never another store aisle)');
+  ok(rows.some((r) => /Brie wedge/.test(r) && /Not sold at Wegmans Dick Rd\./.test(r)), 'F: Brie flagged "Not sold at Wegmans Dick Rd."');
+  const st = await page.evaluate(() => ({ shop: localStorage.getItem('shopsmartr:shopStore:v1'), rx: localStorage.getItem('shopsmartr:rxStore:v1'), list: JSON.parse(localStorage.getItem('shopsmartr:v1')) }));
+  ok(st.shop === 'wegmans:80' && st.rx === 'wegmans:80', 'F: switching saves #80 as the Shop and recipe store');
+  const milk = st.list.items.find((i) => i.id === 'i-milk');
+  ok(milk.priced.storeNo === '80' && !milk.priced.aisle && milk.priced.pos === undefined, 'F: saved line has #80 price, no aisle, no walk-order number');
+  await page.reload(); await page.waitForSelector('#list-groups .row');
+  await page.waitForFunction(() => document.getElementById('shopat-label').textContent.trim() === 'Dick Rd.');
+  ok(true, 'F: reload remembers Dick Rd.');
+  ok(errors.length === 0, `F: no console errors ${errors.join('|')}`);
   await ctx.close();
 }
 // ---------- C. phone width ----------

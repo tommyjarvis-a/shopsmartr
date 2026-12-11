@@ -17,7 +17,7 @@ const dir = json('data/stores.json');
 const byId = Object.fromEntries(dir.stores.map((s) => [s.id, s]));
 
 test('version 0.5.1-alpha (or its 0.5.2 menu fix) in version.js, package.json and the CHANGELOG', () => {
-  assert.match(VERSION, /^0\.5\.[12]-alpha$/);
+  assert.match(VERSION, /^0\.5\.[1-9]\d*-alpha$/);   // v0.5.3: the number moves on; the 0.5.1 section stays in the changelog
   assert.equal(json('package.json').version, VERSION);
   assert.match(read('CHANGELOG.md'), /## \[0\.5\.1-alpha\] - 2026-12-10/);
   assert.match(read('style.css'), /\.shopat-menu \.mi \{[^}]*height: auto; min-height: 48px/, '0.5.2: menu rows grow to fit a wrapped hint');
@@ -38,7 +38,7 @@ const env = { v: 1, kdf: 'PBKDF2-SHA256', iter: 600000, salt: 'AAAAAAAAAAAAAAAAA
 const fetcher = (map, log = []) => async (u) => { log.push(u); return u in map ? { ok: true, json: async () => map[u] } : { ok: false }; };
 
 test('the manifest lists four stores in order; #90 stays the primary file; a pending #83 has no file yet', async () => {
-  assert.deepEqual(live.stores.map((s) => s.key), ['wegmans:90', 'wegmans:4', 'wegmans:25', 'wegmans:83']);
+  assert.deepEqual(live.stores.map((s) => s.key).slice(0, 4), ['wegmans:90', 'wegmans:4', 'wegmans:25', 'wegmans:83']);   // v0.5.3: #80 follows
   assert.equal(live.file, 'prices.enc');
   const s83 = live.stores[3];
   assert.equal(s83.file, 'prices-83.enc');
@@ -46,13 +46,13 @@ test('the manifest lists four stores in order; #90 stays the primary file; a pen
   else assert.ok(s83.itemCount > 0 && s83.complete === true);
   const set = await P.loadFeedSet(fetcher({ 'data/prices.json': live, 'data/prices.enc': env }));
   assert.equal(set.primaryKey, 'wegmans:90');
-  assert.deepEqual(set.stores.map((s) => s.key), ['wegmans:90', 'wegmans:4', 'wegmans:25', 'wegmans:83']);
+  assert.deepEqual(set.stores.map((s) => s.key).slice(0, 4), ['wegmans:90', 'wegmans:4', 'wegmans:25', 'wegmans:83']);
 });
 
 test('the Shop at menu lists the 4th store with its name and address (pending: "prices coming soon")', async () => {
   const set = await P.loadFeedSet(fetcher({ 'data/prices.json': live, 'data/prices.enc': env }));
   const offered = SW.offeredStores(set, byId);
-  assert.equal(offered.length, 4);
+  assert.ok(offered.length >= 4);   // v0.5.3 adds a 5th
   const o = offered[3];
   assert.deepEqual([o.key, o.name, o.short], ['wegmans:83', 'Wegmans Sheridan Dr.', 'Sheridan Dr.']);
   assert.match(o.hint, /^5275 Sheridan Drive, Williamsville/);
@@ -61,7 +61,7 @@ test('the Shop at menu lists the 4th store with its name and address (pending: "
   // a published store has no pending hint
   const pub = { ...set, stores: set.stores.map((s) => ({ ...s, pending: undefined })) };
   assert.equal(SW.offeredStores(pub, byId)[3].hint, '5275 Sheridan Drive, Williamsville');
-  assert.deepEqual(SW.offeredStores(pub, byId).map((x) => x.pending), [false, false, false, false]);
+  assert.ok(SW.offeredStores(pub, byId).every((x) => x.pending === false));
 });
 
 test('pending: no request for its file, not a start store, cleaned strictly, and the toast says what to expect', async () => {

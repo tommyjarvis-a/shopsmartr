@@ -1,4 +1,4 @@
-// Dev-only (not part of npm test, not part of the app). Builds a scratch copy of the app plus a FAKE four-store
+// Dev-only (not part of npm test, not part of the app). Builds a scratch copy of the app plus a FAKE five-store
 // encrypted price feed, for the browser smoke test (smoke.mjs). Only made-up items and a throwaway passphrase
 // generated for each run are used: no real feed, no real passphrase, nothing is written inside the repo.
 //   E2E_SITE   output folder (default: <os tmp>/shopsmartr-e2e/site; it is emptied first)
@@ -71,6 +71,13 @@ writeFileSync(`${SITE}/data/prices-83.enc`, JSON.stringify(await encryptV1(mk83,
 const entry = (id, file) => ({ key: `wegmans:${id}`, storeId: String(id), file, updated: '2026-12-01T12:00Z', itemCount: 5, complete: true, envelope: 1 });
 writeFileSync(`${SITE}/data/prices.json`, JSON.stringify({ schema: 'shopsmartr.pricefeed/1', available: true, file: 'prices.enc', updated: '2026-12-01T12:00Z', dataSchema: 'shopsmartr.prices/2', envelope: 1, itemCount: 5, complete: true, stores: [entry(90, 'prices.enc'), entry(4, 'prices-4.enc'), entry(25, 'prices-25.enc'), { ...entry(83, 'prices-83.enc'), updated: null, itemCount: 0, complete: false, pending: true }] }));
 writeFileSync(`${SITE}/data/prices-83live.json`, JSON.stringify({ schema: 'shopsmartr.pricefeed/1', available: true, file: 'prices.enc', updated: '2026-12-01T12:00Z', dataSchema: 'shopsmartr.prices/2', envelope: 1, itemCount: 5, complete: true, stores: [entry(90, 'prices.enc'), entry(4, 'prices-4.enc'), entry(25, 'prices-25.enc'), entry(83, 'prices-83.enc')] }));
+// v0.5.3: #80 Dick Rd., the same way: a FAKE file with NO aisle data. prices-80pending.json = the real situation today (#83 published, #80 pending);
+// prices-80live.json = #80 published too.
+const mk80 = { ...mk83, stores: [{ chain: 'wegmans', storeId: '80', name: 'Wegmans #80' }], items: mk83.items.map((it) => ({ ...it, storeId: '80', price: it.price + 0.1 })) };
+writeFileSync(`${SITE}/data/prices-80.enc`, JSON.stringify(await encryptV1(mk80, PASS)));
+const man80 = (live80) => JSON.stringify({ schema: 'shopsmartr.pricefeed/1', available: true, file: 'prices.enc', updated: '2026-12-01T12:00Z', dataSchema: 'shopsmartr.prices/2', envelope: 1, itemCount: 5, complete: true, stores: [entry(90, 'prices.enc'), entry(4, 'prices-4.enc'), entry(25, 'prices-25.enc'), entry(83, 'prices-83.enc'), live80 ? entry(80, 'prices-80.enc') : { ...entry(80, 'prices-80.enc'), updated: null, itemCount: 0, complete: false, pending: true }] });
+writeFileSync(`${SITE}/data/prices-80pending.json`, man80(false));
+writeFileSync(`${SITE}/data/prices-80live.json`, man80(true));
 writeFileSync(`${SITE}/data/prices-single.json`, JSON.stringify({ schema: 'shopsmartr.pricefeed/1', available: true, file: 'prices.enc', updated: '2026-12-01T12:00Z', dataSchema: 'shopsmartr.prices/2', envelope: 1, itemCount: 5, complete: true }));
 writeFileSync(`${SITE}/data/recipes.json`, JSON.stringify({ schema: 'shopsmartr.recipefeed/1', available: false }));
 return { site: SITE, pass: PASS };

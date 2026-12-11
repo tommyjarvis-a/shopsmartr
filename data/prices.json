@@ -43,6 +43,16 @@
    "itemCount": 39034,
    "complete": true,
    "envelope": 2
+  },
+  {
+   "key": "wegmans:80",
+   "storeId": "80",
+   "file": "prices-80.enc",
+   "updated": null,
+   "itemCount": 0,
+   "complete": false,
+   "envelope": 0,
+   "pending": true
   }
  ]
 }
